@@ -278,9 +278,11 @@ export function createCandyCaneTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#faf5ee';
   ctx.fillRect(0, 0, size, size);
 
+  // Seamless 2-stripe diagonal tile (step=128 divides 256 cleanly) mapped with (5, 1) repeat
+  // so stripes wrap in classic crisp 45° barber-pole spirals along TubeGeometry's U length.
   ctx.strokeStyle = '#b91b28';
-  ctx.lineWidth = 44;
-  for (let i = -size; i < size * 2; i += 96) {
+  ctx.lineWidth = 54;
+  for (let i = -size; i <= size * 2; i += 128) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i + size, size);
@@ -288,16 +290,16 @@ export function createCandyCaneTexture(): THREE.CanvasTexture {
   }
 
   // Thin crisp gold pinstripe flanking each red candy stripe
-  ctx.strokeStyle = 'rgba(232, 188, 92, 0.45)';
-  ctx.lineWidth = 4;
-  for (let i = -size; i < size * 2; i += 96) {
+  ctx.strokeStyle = 'rgba(232, 188, 92, 0.52)';
+  ctx.lineWidth = 5;
+  for (let i = -size; i <= size * 2; i += 128) {
     ctx.beginPath();
-    ctx.moveTo(i + 24, 0);
-    ctx.lineTo(i + 24 + size, size);
+    ctx.moveTo(i + 29, 0);
+    ctx.lineTo(i + 29 + size, size);
     ctx.stroke();
   }
 
-  return finalizeTexture(canvas, true, 1, 5);
+  return finalizeTexture(canvas, true, 5, 1);
 }
 
 /**

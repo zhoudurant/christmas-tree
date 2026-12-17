@@ -1,5 +1,5 @@
 {
-  "name": "kerry-christmas-tree",
+  "name": "christmas-tree",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,10 +10,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "tune": "tsx scripts/tune-physics.ts",
-    "tune:3d": "tsx scripts/tune-3d.ts"
+    "optimize:glb": "node scripts/optimize-glb.mjs"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
     "tsx": "^4.19.2",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",

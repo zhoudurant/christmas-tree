@@ -68,6 +68,75 @@ body {
   line-height: 1.6;
 }
 
+/* === Frosted Holiday Model Loading Overlay === */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 42%, rgba(28, 43, 68, 0.72), rgba(11, 19, 36, 0.88));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: opacity 420ms ease, visibility 420ms ease;
+}
+
+.loading-overlay.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.loading-card {
+  width: min(290px, 84vw);
+  padding: 22px 22px 18px;
+  border-radius: 22px;
+  background: rgba(34, 21, 22, 0.84);
+  border: 1px solid rgba(242, 206, 130, 0.45);
+  box-shadow: 0 18px 42px rgba(5, 10, 22, 0.48);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #f8f1e4;
+}
+
+.loading-icon {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.loading-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.loading-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.loading-bar {
+  width: 6%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #e7a948 0%, #fff0bd 100%);
+  box-shadow: 0 0 12px rgba(255, 214, 118, 0.65);
+  transition: width 120ms linear;
+}
+
+.loading-percent {
+  font-size: 12px;
+  color: rgba(248, 232, 198, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+
 /* === Subtle top-left 3D orbit badge === */
 .orbit-hint {
   position: fixed;

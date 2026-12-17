@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { SimulationEvent, SnowPatchId, TreeSimulationState } from '../engine/types';
+import type { GlbTreeAssembly } from './glbTreeLoader';
 import { createSoftParticleSprite } from './textures';
-import type { SnowPatch3DHandle } from './treeParts';
 
 interface SnowClump3D {
   active: boolean;
@@ -23,11 +23,11 @@ interface Sparkle3D {
   maxLife: number;
 }
 
-const MAX_CLUMPS = 260;
+const MAX_CLUMPS = 280;
 const AMBIENT_SNOW_COUNT = 260;
 const SKY_STAR_COUNT = 220;
 const BOKEH_COUNT = 28;
-const MAX_SPARKLES = 120;
+const MAX_SPARKLES = 130;
 
 export class ParticleSystem3D {
   public readonly group = new THREE.Group();
@@ -53,14 +53,13 @@ export class ParticleSystem3D {
   private nextSparkleCursor = 0;
 
   private readonly dummy = new THREE.Object3D();
-  private readonly tmpWorldPos = new THREE.Vector3();
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
   constructor() {
     this.spriteTex = createSoftParticleSprite();
 
-    // 1. 3D Physics-Driven Shaken Snow Clumps (InstancedMesh of bumpy snow chunks)
+    // 1. 3D Physics-Driven Shaken Snow Clumps (InstancedMesh of organic snow chunks)
     const clumpGeo = new THREE.IcosahedronGeometry(0.068, 1);
     const clumpMat = new THREE.MeshStandardMaterial({
       color: '#f4f9ff',
@@ -225,41 +224,40 @@ export class ParticleSystem3D {
 
   public ingestEvents(
     events: readonly SimulationEvent[],
-    snowPatches: ReadonlyMap<SnowPatchId, SnowPatch3DHandle>,
+    assembly: GlbTreeAssembly,
   ): void {
+    const { snowSurfaceSamples, landmarks } = assembly;
+
     for (const ev of events) {
       if (ev.kind === 'snow_burst') {
-        const handle = snowPatches.get(ev.patchId);
-        if (!handle) continue;
-        handle.emitterAnchor.getWorldPosition(this.tmpWorldPos);
-        this.spawnClumpsAt(
-          this.tmpWorldPos,
-          handle.spreadRadius,
-          ev.intensity,
-          ev.lateralVelocity * 0.015,
-        );
+        const samples = snowSurfaceSamples.get(ev.patchId);
+        if (samples && samples.length > 0) {
+          this.spawnClumpsFromSurfaceSamples(samples, ev.intensity, ev.lateralVelocity * 0.015);
+        } else {
+          this.spawnClumpsFromFallback(ev.patchId, landmarks, ev.intensity, ev.lateralVelocity * 0.015);
+        }
       } else if (ev.kind === 'snow_cleared') {
-        this.spawnSparklesAt(new THREE.Vector3(-0.55, 4.2, 0.5), 1.9, 24, 0);
-      } else if (
-        ev.kind === 'circuit_garland' ||
-        ev.kind === 'circuit_marquee' ||
-        ev.kind === 'circuit_pavilion' ||
-        ev.kind === 'circuit_star'
-      ) {
-        const yMap = {
-          circuit_garland: 5.2,
-          circuit_marquee: 3.7,
-          circuit_pavilion: 1.5,
-          circuit_star: 8.0,
-        } as const;
-        this.spawnSparklesAt(new THREE.Vector3(-0.55, yMap[ev.kind], 0.6), 1.6, 20, 0);
+        this.spawnSparklesAt(landmarks.signCenter, 1.9, 24, 0);
+      } else if (ev.kind === 'circuit_garland') {
+        this.spawnSparklesAt(
+          new THREE.Vector3(landmarks.treeAxisX, landmarks.treeHeight * 0.62, landmarks.treeAxisZ + 0.5),
+          1.7,
+          20,
+          0,
+        );
+      } else if (ev.kind === 'circuit_marquee') {
+        this.spawnSparklesAt(landmarks.signCenter, 1.6, 22, 0);
+      } else if (ev.kind === 'circuit_pavilion') {
+        this.spawnSparklesAt(landmarks.archCenter, 1.6, 20, 0);
+      } else if (ev.kind === 'circuit_star') {
+        this.spawnSparklesAt(landmarks.starCenter, 1.2, 24, 0);
       } else if (ev.kind === 'fully_lit') {
-        this.spawnSparklesAt(new THREE.Vector3(-0.55, 8.0, 0.2), 1.2, 26, 0);
-        this.spawnSparklesAt(new THREE.Vector3(-0.55, 3.8, 0.8), 2.1, 24, 0);
-        this.spawnSparklesAt(new THREE.Vector3(2.55, 2.5, 0.5), 1.1, 14, 0);
+        this.spawnSparklesAt(landmarks.starCenter, 1.3, 28, 0);
+        this.spawnSparklesAt(landmarks.signCenter, 2.0, 24, 0);
+        this.spawnSparklesAt(landmarks.bearCenter, 1.1, 14, 0);
       } else if (ev.kind === 'sparkle_burst') {
         this.spawnSparklesAt(
-          new THREE.Vector3(-0.55, 5.2, 0.5),
+          new THREE.Vector3(landmarks.treeAxisX, landmarks.treeHeight * 0.58, landmarks.treeAxisZ + 0.4),
           2.1,
           Math.round(8 + ev.intensity * 12),
           ev.lateralVelocity * 0.01,
@@ -268,7 +266,7 @@ export class ParticleSystem3D {
     }
   }
 
-  public update(dt: number, state: TreeSimulationState): void {
+  public update(dt: number, state: TreeSimulationState, treeAxisX = -0.88): void {
     const t = state.elapsedTime;
 
     // 1. Night stars & bokeh visibility
@@ -319,7 +317,7 @@ export class ParticleSystem3D {
       }
 
       if (!c.landed) {
-        c.vel.y -= 7.8 * dt; // 3D gravity
+        c.vel.y -= 7.8 * dt;
         c.vel.x *= Math.max(0, 1 - 1.1 * dt);
         c.vel.z *= Math.max(0, 1 - 1.1 * dt);
         c.pos.addScaledVector(c.vel, dt);
@@ -327,9 +325,8 @@ export class ParticleSystem3D {
         c.rot.y += c.rotVel.y * dt;
         c.rot.z += c.rotVel.z * dt;
 
-        // Land gently on the circular snowy plaza deck (radius ~4.25 centered at x=0.32)
-        const dxPlaza = c.pos.x - 0.32;
-        const onPlaza = dxPlaza * dxPlaza + c.pos.z * c.pos.z <= 4.25 * 4.25;
+        // Land gently on circular snowy plaza deck (radius ~4.35 centered at origin)
+        const onPlaza = c.pos.x * c.pos.x + c.pos.z * c.pos.z <= 4.35 * 4.35;
         if (onPlaza && c.pos.y <= 0.04) {
           c.pos.y = 0.03;
           c.vel.set(0, 0, 0);
@@ -364,7 +361,7 @@ export class ParticleSystem3D {
     // 4. Celebratory golden stardust drifting up around the illuminated tree
     if (state.phase === 'lit_complete' && Math.random() < dt * 11) {
       this.spawnSparklesAt(
-        new THREE.Vector3(-0.55 + (Math.random() - 0.5) * 3.4, 1.4 + Math.random() * 6.4, (Math.random() - 0.5) * 2.6),
+        new THREE.Vector3(treeAxisX + (Math.random() - 0.5) * 3.4, 1.4 + Math.random() * 6.4, (Math.random() - 0.5) * 2.6),
         0.5,
         1,
         0,
@@ -400,9 +397,8 @@ export class ParticleSystem3D {
     for (const m of this.materials) m.dispose();
   }
 
-  private spawnClumpsAt(
-    origin: THREE.Vector3,
-    spreadRadius: number,
+  private spawnClumpsFromSurfaceSamples(
+    samples: readonly THREE.Vector3[],
     intensity: number,
     lateralSpeedX: number,
   ): void {
@@ -410,33 +406,43 @@ export class ParticleSystem3D {
     for (let i = 0; i < count; i++) {
       const c = this.clumps[this.nextClumpCursor];
       this.nextClumpCursor = (this.nextClumpCursor + 1) % MAX_CLUMPS;
-      if (!c) continue;
+      const pt = samples[Math.floor(Math.random() * samples.length)];
+      if (!c || !pt) continue;
 
-      const angle = Math.random() * Math.PI * 2;
-      const rad = Math.random() * spreadRadius;
       c.active = true;
       c.landed = false;
       c.life = 0;
       c.maxLife = 1.65 + Math.random() * 1.15;
-      c.baseScale = 0.45 + Math.random() * 0.95;
+      c.baseScale = 0.42 + Math.random() * 0.9;
 
       c.pos.set(
-        origin.x + Math.cos(angle) * rad,
-        origin.y + (Math.random() - 0.5) * 0.35,
-        origin.z + Math.sin(angle) * rad * 0.65,
+        pt.x + (Math.random() - 0.5) * 0.16,
+        pt.y + 0.04 + Math.random() * 0.08,
+        pt.z + (Math.random() - 0.5) * 0.16,
       );
       c.vel.set(
-        lateralSpeedX * (0.65 + Math.random() * 0.7) + (Math.random() - 0.5) * 1.8,
-        0.55 + Math.random() * 1.25,
-        0.35 + Math.random() * 1.45, // bias gently forward so depth feels vivid
+        lateralSpeedX * (0.65 + Math.random() * 0.7) + (Math.random() - 0.5) * 1.7,
+        0.5 + Math.random() * 1.2,
+        0.3 + Math.random() * 1.35,
       );
       c.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      c.rotVel.set(
-        (Math.random() - 0.5) * 6,
-        (Math.random() - 0.5) * 6,
-        (Math.random() - 0.5) * 6,
-      );
+      c.rotVel.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
     }
+  }
+
+  private spawnClumpsFromFallback(
+    patchId: SnowPatchId,
+    landmarks: GlbTreeAssembly['landmarks'],
+    intensity: number,
+    lateralSpeedX: number,
+  ): void {
+    const fallbackOrigin =
+      patchId === 'bear_hat_box'
+        ? landmarks.bearCenter
+        : patchId === 'star_cap'
+          ? landmarks.starCenter
+          : landmarks.signCenter;
+    this.spawnClumpsFromSurfaceSamples([fallbackOrigin], intensity, lateralSpeedX);
   }
 
   private spawnSparklesAt(

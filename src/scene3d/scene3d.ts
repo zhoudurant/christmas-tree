@@ -5,20 +5,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { SimulationEvent, TreeSimulationState } from '../engine/types';
+import { loadGlbChristmasTreeAssembly, type GlbTreeAssembly } from './glbTreeLoader';
 import { createHolidayMaterialPalette } from './materials';
 import { ParticleSystem3D } from './particles3d';
-import {
-  BALANCED_3D_QUALITY,
-  buildChristmasTree3DAssembly,
-  type Scene3DQualityConfig,
-  type Tree3DAssembly,
-} from './treeParts';
 
 export interface Render3DStats {
+  readonly modelReady: boolean;
   readonly drawCalls: number;
   readonly triangles: number;
-  readonly foliageInstances: number;
-  readonly bulbInstances: number;
+  readonly snappedBulbs: number;
+  readonly snowSamples: number;
   readonly activeSnowClumps: number;
   readonly cameraAzimuthDeg: number;
 }
@@ -26,6 +22,10 @@ export interface Render3DStats {
 const MAX_ORBIT_AZIMUTH = THREE.MathUtils.degToRad(45);
 const MIN_ORBIT_ELEVATION = THREE.MathUtils.degToRad(-4);
 const MAX_ORBIT_ELEVATION = THREE.MathUtils.degToRad(14);
+
+const BLOOM_THRESHOLD = 1.28;
+const BLOOM_STRENGTH_MAX = 0.28;
+const BLOOM_RADIUS = 0.36;
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -44,34 +44,31 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     float h = clamp(vWorldDir.y * 0.5 + 0.5, 0.0, 1.0);
 
-    // LINEAR RGB values (OutputPass applies ACESFilmic + Linear->sRGB encoding!)
-    // Crisp winter overcast daylight (maps to cool porcelain grey-blue in sRGB)
+    // LINEAR RGB values (OutputPass applies ACESFilmic + Linear->sRGB encoding)
     vec3 dayBottom = vec3(0.46, 0.54, 0.64);
     vec3 dayMid    = vec3(0.58, 0.66, 0.75);
     vec3 dayTop    = vec3(0.34, 0.44, 0.58);
     vec3 daySky = mix(dayBottom, dayMid, smoothstep(0.32, 0.58, h));
     daySky = mix(daySky, dayTop, smoothstep(0.58, 0.92, h));
 
-    // Crisp winter twilight transition
     vec3 duskBottom = vec3(0.06, 0.11, 0.21);
     vec3 duskMid    = vec3(0.11, 0.19, 0.34);
     vec3 duskTop    = vec3(0.03, 0.06, 0.15);
     vec3 duskSky = mix(duskBottom, duskMid, smoothstep(0.30, 0.56, h));
     duskSky = mix(duskSky, duskTop, smoothstep(0.56, 0.90, h));
 
-    // Deep velvety starry midnight indigo (maps to rich dark #060d20 -> #102044 in sRGB)
-    vec3 nightBottom = vec3(0.004, 0.008, 0.024);
-    vec3 nightMid    = vec3(0.008, 0.017, 0.048);
-    vec3 nightTop    = vec3(0.0018, 0.004, 0.014);
+    // Deep velvety midnight sapphire-indigo night (pure cool-blue, zero dusty plum cast)
+    vec3 nightBottom = vec3(0.0022, 0.0065, 0.024);
+    vec3 nightMid    = vec3(0.0045, 0.0125, 0.046);
+    vec3 nightTop    = vec3(0.0010, 0.0032, 0.015);
     vec3 nightSky = mix(nightBottom, nightMid, smoothstep(0.28, 0.54, h));
     nightSky = mix(nightSky, nightTop, smoothstep(0.54, 0.90, h));
 
     vec3 col = mix(daySky, duskSky, smoothstep(0.0, 0.28, uNight));
     col = mix(col, nightSky, smoothstep(0.20, 1.0, uNight));
 
-    // Subtle warm golden holiday bounce low behind the tree at night
-    float horizonGlow = exp(-pow((h - 0.46) * 4.8, 2.0));
-    col += vec3(0.055, 0.026, 0.007) * horizonGlow * uLight;
+    float horizonGlow = exp(-pow((h - 0.45) * 5.8, 2.0));
+    col += vec3(0.022, 0.013, 0.004) * horizonGlow * uLight;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -79,7 +76,6 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
 export class ChristmasTree3DStage {
   private readonly container: HTMLElement;
-  private readonly quality: Scene3DQualityConfig;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
@@ -88,8 +84,8 @@ export class ChristmasTree3DStage {
   private readonly envTarget: THREE.WebGLRenderTarget;
 
   private readonly palette = createHolidayMaterialPalette();
-  private readonly assembly: Tree3DAssembly;
   private readonly particles = new ParticleSystem3D();
+  private assembly: GlbTreeAssembly | null = null;
 
   private readonly skyUniforms = {
     uNight: { value: 0 },
@@ -98,7 +94,6 @@ export class ChristmasTree3DStage {
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
 
-  // Dynamic lighting rig (interpolates cleanly from overcast winter daylight -> warm holiday night)
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyDirLight: THREE.DirectionalLight;
   private readonly rimDirLight: THREE.DirectionalLight;
@@ -121,27 +116,23 @@ export class ChristmasTree3DStage {
   private lastOrbitY = 0;
   private idleSinceOrbitSec = 0;
   private orbitLockedForInspection = false;
+  private customCameraFocus: { readonly target: THREE.Vector3; readonly distance: number } | null =
+    null;
   private parallaxX = 0;
   private parallaxY = 0;
   private readonly onOrbitUsed: () => void;
   private hasOrbitedOnce = false;
 
   // Responsive framing & true pre-composer draw stats
-  private cameraDistance = 17.6;
-  private lookTarget = new THREE.Vector3(0.42, 3.05, 0.25);
+  private cameraDistance = 18.2;
+  private lookTarget = new THREE.Vector3(0.0, 2.85, 0.0);
   private lastSceneDrawCalls = 0;
   private lastSceneTriangles = 0;
 
-  constructor(
-    container: HTMLElement,
-    onOrbitUsed: () => void,
-    quality: Scene3DQualityConfig = BALANCED_3D_QUALITY,
-  ) {
+  constructor(container: HTMLElement, onOrbitUsed: () => void) {
     this.container = container;
-    this.quality = quality;
     this.onOrbitUsed = onOrbitUsed;
 
-    // 1. WebGL2 Renderer with ACESFilmic tone mapping & soft shadows
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -149,7 +140,7 @@ export class ChristmasTree3DStage {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'webgl-stage-canvas';
@@ -157,19 +148,16 @@ export class ChristmasTree3DStage {
 
     this.scene = new THREE.Scene();
 
-    // 2. Procedural Studio Environment Map (makes metallic gold & glossy baubles shine cleanly offline!)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envTarget = pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.72;
+    this.scene.environmentIntensity = 0.68;
     roomEnv.dispose();
     pmrem.dispose();
 
-    // 3. Camera
-    this.camera = new THREE.PerspectiveCamera(37, 1, 0.2, 90);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.2, 90);
 
-    // 4. Procedural Atmospheric Sky Dome
     this.skyGeo = new THREE.SphereGeometry(48, 32, 24);
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -180,14 +168,13 @@ export class ChristmasTree3DStage {
     });
     this.scene.add(new THREE.Mesh(this.skyGeo, this.skyMat));
 
-    // 5. Dynamic Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight('#eef5ff', '#98abc0', 1.35);
+    this.hemiLight = new THREE.HemisphereLight('#eef5ff', '#98abc0', 1.28);
     this.scene.add(this.hemiLight);
 
-    this.keyDirLight = new THREE.DirectionalLight('#fffaf2', 1.75);
+    this.keyDirLight = new THREE.DirectionalLight('#fffaf2', 1.65);
     this.keyDirLight.position.set(6.5, 12.5, 8.5);
     this.keyDirLight.castShadow = true;
-    this.keyDirLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
+    this.keyDirLight.shadow.mapSize.set(1024, 1024);
     this.keyDirLight.shadow.camera.near = 2;
     this.keyDirLight.shadow.camera.far = 30;
     const d = 6.2;
@@ -199,16 +186,12 @@ export class ChristmasTree3DStage {
     this.keyDirLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyDirLight);
 
-    this.rimDirLight = new THREE.DirectionalLight('#b9d4ff', 0.55);
+    this.rimDirLight = new THREE.DirectionalLight('#b9d4ff', 0.48);
     this.rimDirLight.position.set(-7.5, 6.2, -5.8);
     this.scene.add(this.rimDirLight);
 
-    // 6. Build 3D Kerry Christmas Tree & Giant Bear Diorama + 3D Particle System
-    this.assembly = buildChristmasTree3DAssembly(this.palette, quality);
-    this.scene.add(this.assembly.root);
     this.scene.add(this.particles.group);
 
-    // 7. HDR HalfFloat EffectComposer with Selective UnrealBloomPass + OutputPass
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
     const rt = new THREE.WebGLRenderTarget(width, height, {
@@ -227,14 +210,27 @@ export class ChristmasTree3DStage {
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
       0.0,
-      quality.bloomRadius,
-      quality.bloomThreshold,
+      BLOOM_RADIUS,
+      BLOOM_THRESHOLD,
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
     this.bindOrbitControls();
     this.resize();
+  }
+
+  public async loadModel(
+    modelUrl: string,
+    onProgress?: (fraction: number) => void,
+  ): Promise<void> {
+    const loaded = await loadGlbChristmasTreeAssembly(modelUrl, this.palette, onProgress);
+    if (this.assembly) {
+      this.scene.remove(this.assembly.root);
+      this.assembly.dispose();
+    }
+    this.assembly = loaded;
+    this.scene.add(loaded.root);
   }
 
   public resize(): void {
@@ -245,16 +241,15 @@ export class ChristmasTree3DStage {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
 
-    // Responsive framing: leave generous sky above the 8-point star AND float the NOËL 2026 plinth cleanly above #control-dock!
     if (aspect < 0.72) {
-      this.cameraDistance = Math.min(24.5, 13.4 / Math.max(0.42, aspect));
-      this.lookTarget.set(0.44, 2.75, 0.24);
+      this.cameraDistance = Math.min(24.5, 13.0 / Math.max(0.42, aspect));
+      this.lookTarget.set(0.0, 2.75, 0.0);
     } else if (aspect < 1.15) {
-      this.cameraDistance = 19.6;
-      this.lookTarget.set(0.42, 2.78, 0.24);
+      this.cameraDistance = 20.2;
+      this.lookTarget.set(0.0, 2.55, 0.0);
     } else {
-      this.cameraDistance = 18.6;
-      this.lookTarget.set(0.4, 2.82, 0.24);
+      this.cameraDistance = 19.3;
+      this.lookTarget.set(0.0, 2.52, 0.0);
     }
 
     this.renderer.setSize(width, height);
@@ -267,14 +262,10 @@ export class ChristmasTree3DStage {
   }
 
   public ingestEvents(events: readonly SimulationEvent[]): void {
-    if (events.length === 0) return;
-    this.particles.ingestEvents(events, this.assembly.snowPatches);
+    if (events.length === 0 || !this.assembly) return;
+    this.particles.ingestEvents(events, this.assembly);
   }
 
-  /**
-   * Optional programmatic orbit helper for inspecting side-angle 3D geometry.
-   * Passing `lock = true` holds the angle without auto-centering until released or dragged.
-   */
   public setCameraOrbitDeg(azimuthDeg: number, elevationDeg = 4, lock = false): void {
     this.orbitLockedForInspection = lock;
     this.targetAzimuth = THREE.MathUtils.clamp(
@@ -292,12 +283,32 @@ export class ChristmasTree3DStage {
     this.idleSinceOrbitSec = 0;
   }
 
+  public setCameraFocusPreset(preset: 'giant-bear' | 'arch-bear'): void {
+    this.orbitLockedForInspection = true;
+    this.targetAzimuth = 0;
+    this.currentAzimuth = 0;
+    this.targetElevation = THREE.MathUtils.degToRad(3.5);
+    this.currentElevation = THREE.MathUtils.degToRad(3.5);
+    if (preset === 'giant-bear') {
+      this.customCameraFocus = {
+        target: new THREE.Vector3(1.68, 1.48, 1.02),
+        distance: 3.1,
+      };
+    } else {
+      this.customCameraFocus = {
+        target: new THREE.Vector3(-0.79, 0.62, 1.4),
+        distance: 2.75,
+      };
+    }
+  }
+
   public getRenderStats(): Render3DStats {
     return {
+      modelReady: this.assembly !== null,
       drawCalls: this.lastSceneDrawCalls || this.renderer.info.render.calls,
-      triangles: this.lastSceneTriangles || this.renderer.info.render.triangles,
-      foliageInstances: this.assembly.foliageInstanceCount,
-      bulbInstances: this.assembly.bulbInstanceCount,
+      triangles: this.lastSceneTriangles || this.assembly?.stats.totalTriangles || 0,
+      snappedBulbs: this.assembly?.stats.snappedBulbCount ?? 0,
+      snowSamples: this.assembly?.stats.snowSampleCount ?? 0,
       activeSnowClumps: this.particles.getActiveClumpCount(),
       cameraAzimuthDeg: Number(THREE.MathUtils.radToDeg(this.currentAzimuth).toFixed(1)),
     };
@@ -308,69 +319,60 @@ export class ChristmasTree3DStage {
     const night = state.skyNightProgress;
     const { garland, marquee, pavilion, star } = state.lights;
 
-    // 1. Articulated 3D Elastic Tree Sway + Sympathetic Giant Bear Bob
-    const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
-    const bearRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
-    this.assembly.baseGroup.rotation.z = -swayRad * 0.04;
-    this.assembly.midTreeGroup.rotation.z = -swayRad * 0.56;
-    this.assembly.midTreeGroup.rotation.y = swayRad * 0.18; // subtle kinetic 3D twist!
-    this.assembly.upperTreeGroup.rotation.z = -swayRad * 0.44;
-    this.assembly.bearUpperGroup.rotation.z = -bearRad * 0.82;
-    this.assembly.bearUpperGroup.rotation.x = Math.abs(bearRad) * 0.14;
+    if (this.assembly) {
+      const a = this.assembly;
+      const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
+      const bearRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
 
-    // 2. Sculpted 3D Snow Patches (shrink, flatten, and slump downward as snow sheds!)
-    for (const patch of state.snowPatches) {
-      const handle = this.assembly.snowPatches.get(patch.id);
-      if (!handle) continue;
-      if (patch.cover <= 0.005) {
-        handle.group.visible = false;
-      } else {
-        handle.group.visible = true;
-        const sXZ = 0.38 + patch.cover * 0.62;
-        const sY = 0.16 + patch.cover * 0.84;
-        handle.group.scale.set(sXZ, sY, sXZ);
-        handle.group.position.set(
-          handle.basePosition.x,
-          handle.basePosition.y - patch.slumpOffset * 0.012,
-          handle.basePosition.z,
-        );
+      // 1. Update shared GLSL shader uniforms (elastic 3D bend + world-normal snow + texture bulbs)
+      a.uniforms.uSwayRad.value = swayRad;
+      a.uniforms.uBearSwayRad.value = bearRad;
+      a.uniforms.uSnowCover.value = state.snowRemaining;
+      a.uniforms.uLightGarland.value = garland;
+      a.uniforms.uLightMarquee.value = marquee;
+      a.uniforms.uLightPavilion.value = pavilion;
+      a.uniforms.uLightStar.value = star;
+      a.uniforms.uTime.value = t;
+
+      const twinkleA = 0.88 + 0.12 * Math.sin(t * 3.1);
+      const twinkleB = 0.91 + 0.09 * Math.sin(t * 2.3 + 1.1);
+      const twinkleStar = 0.86 + 0.14 * Math.sin(t * 2.8);
+
+      // 2. Layer 1: Independent sculpted 3D HappyChristmas_3D lettering glow (crisp luminous ivory-gold!)
+      if (a.textFrontMaterial) {
+        a.textFrontMaterial.emissiveIntensity = (0.04 + marquee * 1.28) * twinkleB;
       }
+      if (a.textSideMaterial) {
+        a.textSideMaterial.emissiveIntensity = (0.02 + marquee * 0.62) * twinkleB;
+      }
+
+      // 3. Layer 3: Distinct warm golden-amber jewel bulbs + cozy 3D point lights + crowning starbeams
+      a.snappedGarlandBulbsMat.emissiveIntensity = garland * 1.95 * twinkleA;
+      a.snappedMarqueeBulbsMat.emissiveIntensity = marquee * 2.15 * twinkleB;
+
+      a.archPointLight.intensity = pavilion * 2.35 * twinkleB;
+      const combinedWarmth = garland * 0.18 + marquee * 0.48 + pavilion * 0.34;
+      a.treeWarmFillLight.intensity = combinedWarmth * 2.15;
+      a.starPointLight.intensity = star * 2.8 * twinkleStar;
+
+      // Sync star halo rays to exact swaying star apex
+      const starBendAngle = -swayRad * 0.92;
+      const sc = a.landmarks.starCenter;
+      const rx = sc.x - a.landmarks.treeAxisX;
+      const ry = sc.y;
+      a.starHaloGroup.position.set(
+        a.landmarks.treeAxisX + rx * Math.cos(starBendAngle) - ry * Math.sin(starBendAngle),
+        rx * Math.sin(starBendAngle) + ry * Math.cos(starBendAngle),
+        sc.z,
+      );
+      a.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
+      a.starHaloGroup.scale.setScalar(0.5 + star * 0.56 * twinkleStar);
+      a.starHaloGroup.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+          child.material.opacity = star * 0.58 * twinkleStar;
+        }
+      });
     }
-
-    // 3. Staged Four-Circuit HDR Emissive Illumination + Real 3D Lights
-    const twinkleA = 0.88 + 0.12 * Math.sin(t * 3.1);
-    const twinkleB = 0.91 + 0.09 * Math.sin(t * 2.3 + 1.1);
-    const twinkleStar = 0.86 + 0.14 * Math.sin(t * 2.8);
-
-    // Circuit 1: Tree micro fairy lights
-    this.palette.fairyBulb.emissiveIntensity = garland * 2.5 * twinkleA;
-
-    // Circuit 2: Double marquee bulb rings + razor-crisp curved Happy Christmas glowing script + gold diamond sheen
-    this.palette.marqueeBulb.emissiveIntensity = marquee * 2.75 * twinkleB;
-    this.assembly.signMaterial.emissiveIntensity = marquee * 1.62 * twinkleB;
-    this.palette.diamondMedallionGold.emissiveIntensity = (garland * 0.22 + marquee * 0.55) * twinkleB;
-
-    // Circuit 3: Soft warm archway spotlight (no bleached forehead hotspot), GIFT FOR YOU banners & starburst wands
-    this.assembly.archPointLight.intensity = pavilion * 3.1 * twinkleB;
-    this.assembly.giftBannerMaterial.emissiveIntensity = pavilion * 1.35;
-    this.assembly.leftWingBannerMaterial.emissiveIntensity = pavilion * 1.05;
-    this.assembly.rightWingBannerMaterial.emissiveIntensity = pavilion * 1.05;
-    this.palette.wandStarMat.emissiveIntensity = pavilion * 2.45 * twinkleA;
-
-    // Warm frontal fill illuminating pine boughs, snow cobblestones, and giant bear from the lit tree
-    const combinedWarmth = garland * 0.15 + marquee * 0.5 + pavilion * 0.35;
-    this.assembly.treeWarmFillLight.intensity = combinedWarmth * 3.1;
-
-    // Circuit 4: Crowning 8-pointed Bethlehem star radiance & rotating light beams
-    this.palette.brightStarGold.emissiveIntensity = star * 2.75 * twinkleStar;
-    this.assembly.starPointLight.intensity = star * 3.4 * twinkleStar;
-    this.assembly.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
-    this.assembly.starHaloGroup.scale.setScalar(0.5 + star * 0.55 * twinkleStar);
-    this.assembly.starHaloGroup.traverse((child) => {
-      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
-        child.material.opacity = star * 0.58 * twinkleStar;
-      }
-    });
 
     // 4. Atmospheric Sky Dome, Ambient Environment & HDR Bloom Strength
     this.skyUniforms.uNight.value = night;
@@ -378,19 +380,18 @@ export class ChristmasTree3DStage {
 
     this.hemiLight.color.lerpColors(this.daySkyColor, this.nightSkyColor, night);
     this.hemiLight.groundColor.lerpColors(this.dayGroundColor, this.nightGroundColor, night);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(1.28, 0.32, night);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.32, 0.34, night);
 
     this.keyDirLight.color.lerpColors(this.dayKeyColor, this.nightKeyColor, night);
-    this.keyDirLight.intensity = THREE.MathUtils.lerp(1.65, 0.36, night);
+    this.keyDirLight.intensity = THREE.MathUtils.lerp(1.68, 0.38, night);
 
-    this.rimDirLight.intensity = THREE.MathUtils.lerp(0.48, 0.72, night);
+    this.rimDirLight.intensity = THREE.MathUtils.lerp(0.5, 0.74, night);
     this.scene.environmentIntensity = THREE.MathUtils.lerp(0.68, 0.24, night);
 
-    // Keep Bloom at 0 in bright snowy daylight; smoothly lift to warm holiday halo as lights charge!
-    this.bloomPass.strength = state.lightCharge * this.quality.bloomStrengthMax;
+    this.bloomPass.strength = state.lightCharge * BLOOM_STRENGTH_MAX;
 
-    // 5. Update 3D Particle System (snowfall, shaken 3D clumps, stars, bokeh, stardust)
-    this.particles.update(dt, state);
+    // 5. Update 3D Particle System
+    this.particles.update(dt, state, this.assembly?.landmarks.treeAxisX ?? -0.88);
 
     // 6. Smooth ±45° Orbit Camera with Gentle Spring Return & Subtle Parallax
     if (!this.orbitDragging && !this.orbitLockedForInspection) {
@@ -408,28 +409,28 @@ export class ChristmasTree3DStage {
 
     const az = this.currentAzimuth + (this.orbitLockedForInspection ? 0 : this.parallaxX * 0.045);
     const el = this.currentElevation + (this.orbitLockedForInspection ? 0 : this.parallaxY * 0.025);
-    const horizDist = Math.cos(el) * this.cameraDistance;
+    const activeTarget = this.customCameraFocus?.target ?? this.lookTarget;
+    const activeDist = this.customCameraFocus?.distance ?? this.cameraDistance;
+    const horizDist = Math.cos(el) * activeDist;
 
     this.camera.position.set(
-      this.lookTarget.x + Math.sin(az) * horizDist,
-      this.lookTarget.y + Math.sin(el) * this.cameraDistance + 0.5,
-      this.lookTarget.z + Math.cos(az) * horizDist,
+      activeTarget.x + Math.sin(az) * horizDist,
+      activeTarget.y + Math.sin(el) * activeDist + (this.customCameraFocus ? 0.12 : 0.5),
+      activeTarget.z + Math.cos(az) * horizDist,
     );
-    this.camera.lookAt(this.lookTarget);
+    this.camera.lookAt(activeTarget);
 
     // 7. Render HDR Scene + Selective Bloom + ACES Output
     this.composer.render();
   }
 
   public dispose(): void {
+    this.assembly?.dispose();
     this.palette.dispose();
     this.particles.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
     this.envTarget.dispose();
-    for (const g of this.assembly.disposableResources.geometries) g.dispose();
-    for (const m of this.assembly.disposableResources.materials) m.dispose();
-    for (const t of this.assembly.disposableResources.textures) t.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }

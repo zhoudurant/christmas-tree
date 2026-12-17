@@ -1,0 +1,623 @@
+import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { SnowPatchId } from '../engine/types';
+import {
+  createGlbEffectUniforms,
+  patchGlbMaterialWithHolidayEffects,
+  type GlbEffectUniforms,
+} from './glbShaders';
+import type { HolidayMaterialPalette } from './materials';
+import { buildReplacementPlushBears } from './plushBears';
+import { createPlinthPlaqueTexture } from './textures';
+
+export interface GlbTreeAssembly {
+  readonly root: THREE.Group;
+  readonly modelRoot: THREE.Group;
+  readonly uniforms: GlbEffectUniforms;
+  readonly starHaloGroup: THREE.Group;
+  readonly textFrontMaterial: THREE.MeshStandardMaterial | null;
+  readonly textSideMaterial: THREE.MeshStandardMaterial | null;
+  readonly snappedGarlandBulbsMat: THREE.MeshStandardMaterial;
+  readonly snappedMarqueeBulbsMat: THREE.MeshStandardMaterial;
+  readonly archPointLight: THREE.PointLight;
+  readonly treeWarmFillLight: THREE.PointLight;
+  readonly starPointLight: THREE.PointLight;
+  readonly snowSurfaceSamples: ReadonlyMap<SnowPatchId, readonly THREE.Vector3[]>;
+  readonly landmarks: {
+    readonly treeAxisX: number;
+    readonly treeAxisZ: number;
+    readonly treeHeight: number;
+    readonly starCenter: THREE.Vector3;
+    readonly signCenter: THREE.Vector3;
+    readonly archCenter: THREE.Vector3;
+    readonly bearCenter: THREE.Vector3;
+  };
+  readonly stats: {
+    readonly totalTriangles: number;
+    readonly snappedBulbCount: number;
+    readonly snowSampleCount: number;
+  };
+  dispose(): void;
+}
+
+const SNOW_BAND_HEIGHT_RANGES: readonly {
+  readonly id: SnowPatchId;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly bearOnly?: boolean;
+}[] = [
+  { id: 'star_cap', minY: 7.0, maxY: 8.2 },
+  { id: 'crown_top', minY: 5.8, maxY: 7.0 },
+  { id: 'crown_upper_left', minY: 4.5, maxY: 5.8 },
+  { id: 'crown_upper_right', minY: 4.5, maxY: 5.8 },
+  { id: 'medallion_ledge', minY: 3.6, maxY: 4.5 },
+  { id: 'belt_top_rim', minY: 3.15, maxY: 3.65 },
+  { id: 'sign_ridge', minY: 2.55, maxY: 3.15 },
+  { id: 'belt_bottom_rim', minY: 2.1, maxY: 2.6 },
+  { id: 'skirt_eaves', minY: 1.55, maxY: 2.15 },
+  { id: 'pavilion_roof', minY: 1.05, maxY: 1.65 },
+  { id: 'side_wings', minY: 0.35, maxY: 1.15 },
+  { id: 'bear_hat_box', minY: 0.55, maxY: 2.65, bearOnly: true },
+];
+
+function createRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Samples real upward-facing 3D triangle centroids across the loaded GLB mesh
+ * so shaken 3D snow clumps burst from exact branches, roof ledges, and the giant bear's hat.
+ */
+function sampleUpwardSurfacePoints(
+  mesh: THREE.Mesh,
+  bearZoneX: number,
+): {
+  readonly samples: Map<SnowPatchId, THREE.Vector3[]>;
+  readonly totalCollected: number;
+} {
+  const buckets = new Map<SnowPatchId, THREE.Vector3[]>();
+  for (const spec of SNOW_BAND_HEIGHT_RANGES) {
+    buckets.set(spec.id, []);
+  }
+
+  const geo = mesh.geometry;
+  const posAttr = geo.attributes.position;
+  if (!posAttr) return { samples: buckets, totalCollected: 0 };
+
+  mesh.updateWorldMatrix(true, false);
+  const worldMat = mesh.matrixWorld;
+  const idxAttr = geo.index;
+  const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
+  const stride = Math.max(1, Math.floor(triCount / 26000));
+
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
+  const centroid = new THREE.Vector3();
+  const maxPerBucket = 95;
+  let totalCollected = 0;
+
+  for (let t = 0; t < triCount; t += stride) {
+    const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+    const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+    a.fromBufferAttribute(posAttr, i0).applyMatrix4(worldMat);
+    b.fromBufferAttribute(posAttr, i1).applyMatrix4(worldMat);
+    c.fromBufferAttribute(posAttr, i2).applyMatrix4(worldMat);
+
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    nrm.crossVectors(ab, ac).normalize();
+
+    if (nrm.y < 0.42) continue;
+
+    centroid.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+    const isBear = centroid.x > bearZoneX;
+
+    for (const spec of SNOW_BAND_HEIGHT_RANGES) {
+      if (spec.bearOnly ? !isBear : isBear) continue;
+      if (centroid.y < spec.minY || centroid.y > spec.maxY) continue;
+      if (spec.id === 'crown_upper_left' && centroid.x > -0.88) continue;
+      if (spec.id === 'crown_upper_right' && centroid.x <= -0.88) continue;
+
+      const arr = buckets.get(spec.id);
+      if (arr && arr.length < maxPerBucket) {
+        arr.push(centroid.clone());
+        totalCollected++;
+      }
+      break;
+    }
+  }
+
+  return { samples: buckets, totalCollected };
+}
+
+/**
+ * Raycasts radially inward onto the real GLB tree cone to snap delicate 3D HDR glass bulbs
+ * flush onto the marquee rings and evergreen boughs (excluding the Happy Christmas sign face & bear box).
+ */
+function buildSurfaceSnapped3DBulbs(
+  bodyMesh: THREE.Mesh,
+  treeAxisX: number,
+  treeAxisZ: number,
+  treeHeight: number,
+  signBox: THREE.Box3,
+  uniforms: GlbEffectUniforms,
+  geometries: THREE.BufferGeometry[],
+  materials: THREE.Material[],
+): {
+  readonly group: THREE.Group;
+  readonly garlandMat: THREE.MeshStandardMaterial;
+  readonly marqueeMat: THREE.MeshStandardMaterial;
+  readonly count: number;
+} {
+  const rng = createRng(20261217);
+  const group = new THREE.Group();
+  const raycaster = new THREE.Raycaster();
+  const origin = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const dummy = new THREE.Object3D();
+
+  const marqueeMatrices: THREE.Matrix4[] = [];
+  const garlandMatrices: THREE.Matrix4[] = [];
+
+  bodyMesh.updateWorldMatrix(true, false);
+
+  const probeBulb = (y: number, angle: number, targetList: THREE.Matrix4[], scale: number): void => {
+    const outerR = 3.2;
+    origin.set(treeAxisX + Math.sin(angle) * outerR, y, treeAxisZ + Math.cos(angle) * outerR);
+    dir.set(-Math.sin(angle), 0, -Math.cos(angle)).normalize();
+    raycaster.set(origin, dir);
+    const hits = raycaster.intersectObject(bodyMesh, false);
+    const hit = hits[0];
+    if (!hit) return;
+
+    const pt = hit.point;
+    // Skip points too far from the tree axis (e.g. hitting the giant right-side bear box)
+    const radial = Math.hypot(pt.x - treeAxisX, pt.z - treeAxisZ);
+    const maxAllowedR = (1 - Math.min(1, y / treeHeight)) * 2.2 + 0.35;
+    if (radial > maxAllowedR || radial < 0.08) return;
+
+    // Avoid occluding the sculpted 3D Happy Christmas letters directly
+    if (
+      pt.x > signBox.min.x - 0.06 &&
+      pt.x < signBox.max.x + 0.06 &&
+      pt.y > signBox.min.y - 0.04 &&
+      pt.y < signBox.max.y + 0.04 &&
+      pt.z > signBox.min.z - 0.1
+    ) {
+      return;
+    }
+
+    // Pull outward +0.028m along radial vector so the glass bulb sits flush on outer needles
+    dummy.position.set(
+      pt.x + Math.sin(angle) * 0.028,
+      pt.y,
+      pt.z + Math.cos(angle) * 0.028,
+    );
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
+    targetList.push(dummy.matrix.clone());
+  };
+
+  // 1. Upper & lower marquee ring bulbs neatly framing the real HappyChristmas_3D box
+  const upperRingY = Math.min(treeHeight * 0.56, signBox.max.y + 0.14);
+  const lowerRingY = Math.max(1.85, signBox.min.y - 0.14);
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2;
+    probeBulb(upperRingY, a, marqueeMatrices, 1.05);
+  }
+  for (let i = 0; i < 30; i++) {
+    const a = (i / 30) * Math.PI * 2;
+    probeBulb(lowerRingY, a, marqueeMatrices, 1.12);
+  }
+
+  // 2. Spiral evergreen micro-bulbs draped cleanly across upper & lower foliage tiers
+  const spiralCount = 68;
+  for (let i = 0; i < spiralCount; i++) {
+    const t = i / (spiralCount - 1);
+    const y = 1.95 + t * (treeHeight * 0.85 - 1.95);
+    const a = t * Math.PI * 11 + (rng() - 0.5) * 0.22;
+    probeBulb(y, a, garlandMatrices, 0.72 + (1 - t) * 0.28);
+  }
+
+  const bulbGeo = new THREE.SphereGeometry(0.036, 10, 8);
+  geometries.push(bulbGeo);
+
+  const garlandMat = new THREE.MeshStandardMaterial({
+    color: '#d8ceb8',
+    emissive: new THREE.Color('#ffaf3a'),
+    emissiveIntensity: 0,
+    roughness: 0.22,
+    metalness: 0.12,
+  });
+  const marqueeMat = new THREE.MeshStandardMaterial({
+    color: '#e5dac2',
+    emissive: new THREE.Color('#ffbf4a'),
+    emissiveIntensity: 0,
+    roughness: 0.18,
+    metalness: 0.14,
+  });
+  materials.push(garlandMat, marqueeMat);
+
+  // Inject the exact same vertex bend shader so snapped 3D bulbs stay welded to the swaying GLB tree!
+  patchGlbMaterialWithHolidayEffects(garlandMat, uniforms, {
+    enableSnow: false,
+    enableTextureLights: false,
+    snowStrength: 0,
+    cacheKey: 'glb-snapped-garland-bulbs-v1',
+  });
+  patchGlbMaterialWithHolidayEffects(marqueeMat, uniforms, {
+    enableSnow: false,
+    enableTextureLights: false,
+    snowStrength: 0,
+    cacheKey: 'glb-snapped-marquee-bulbs-v1',
+  });
+
+  if (garlandMatrices.length > 0) {
+    const inst = new THREE.InstancedMesh(bulbGeo, garlandMat, garlandMatrices.length);
+    for (let i = 0; i < garlandMatrices.length; i++) {
+      const m = garlandMatrices[i];
+      if (m) inst.setMatrixAt(i, m);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+  }
+
+  if (marqueeMatrices.length > 0) {
+    const inst = new THREE.InstancedMesh(bulbGeo, marqueeMat, marqueeMatrices.length);
+    for (let i = 0; i < marqueeMatrices.length; i++) {
+      const m = marqueeMatrices[i];
+      if (m) inst.setMatrixAt(i, m);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+  }
+
+  return {
+    group,
+    garlandMat,
+    marqueeMat,
+    count: garlandMatrices.length + marqueeMatrices.length,
+  };
+}
+
+/**
+ * Loads the high-fidelity optimized GLB Christmas tree, aligns it onto the mahogany & brass
+ * music-box plinth, injects elastic 3D sway + world-normal snow + texture-guided light shaders,
+ * samples exact upward surface points for falling snow, and snaps subtle 3D HDR bulbs & star rays.
+ */
+export async function loadGlbChristmasTreeAssembly(
+  modelUrl: string,
+  palette: HolidayMaterialPalette,
+  onProgress?: (fraction: number) => void,
+): Promise<GlbTreeAssembly> {
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+
+  const gltf = await new Promise<Awaited<ReturnType<GLTFLoader['loadAsync']>>>((resolve, reject) => {
+    loader.load(
+      modelUrl,
+      (res) => resolve(res),
+      (evt) => {
+        if (onProgress && evt.lengthComputable && evt.total > 0) {
+          onProgress(Math.min(1, evt.loaded / evt.total));
+        }
+      },
+      (err) => reject(err),
+    );
+  });
+
+  const root = new THREE.Group();
+
+  // =========================================================================
+  // 1. MAHOGANY & BRASS MUSIC-BOX PLINTH + SNOWY COBBLESTONE PLAZA (Option 2:A)
+  // =========================================================================
+  const plinthGroup = new THREE.Group();
+  plinthGroup.position.set(0, 0, 0);
+  root.add(plinthGroup);
+
+  const plazaDeckGeo = new THREE.CylinderGeometry(4.42, 4.48, 0.16, 64);
+  const woodBaseGeo = new THREE.CylinderGeometry(4.5, 4.72, 0.54, 64);
+  const brassRingTopGeo = new THREE.TorusGeometry(4.49, 0.055, 14, 72);
+  const brassRingBottomGeo = new THREE.TorusGeometry(4.69, 0.048, 14, 72);
+  geometries.push(plazaDeckGeo, woodBaseGeo, brassRingTopGeo, brassRingBottomGeo);
+
+  const plazaDeck = new THREE.Mesh(plazaDeckGeo, palette.plazaSnow);
+  plazaDeck.position.y = -0.08;
+  plazaDeck.receiveShadow = true;
+  plinthGroup.add(plazaDeck);
+
+  const woodBase = new THREE.Mesh(woodBaseGeo, palette.mahoganyWood);
+  woodBase.position.y = -0.43;
+  woodBase.receiveShadow = true;
+  plinthGroup.add(woodBase);
+
+  const topBrass = new THREE.Mesh(brassRingTopGeo, palette.brushedGold);
+  topBrass.rotation.x = Math.PI / 2;
+  topBrass.position.y = -0.14;
+  plinthGroup.add(topBrass);
+
+  const botBrass = new THREE.Mesh(brassRingBottomGeo, palette.brushedGold);
+  botBrass.rotation.x = Math.PI / 2;
+  botBrass.position.y = -0.66;
+  plinthGroup.add(botBrass);
+
+  const plaqueTex = createPlinthPlaqueTexture();
+  textures.push(plaqueTex);
+  const plaqueMat = new THREE.MeshStandardMaterial({
+    map: plaqueTex,
+    roughness: 0.3,
+    metalness: 0.78,
+  });
+  materials.push(plaqueMat);
+  const plaqueGeo = new THREE.CylinderGeometry(4.64, 4.68, 0.25, 24, 1, true, -0.14, 0.28);
+  geometries.push(plaqueGeo);
+  const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+  plaque.position.y = -0.42;
+  plinthGroup.add(plaque);
+
+  // =========================================================================
+  // 2. NORMALIZE & ALIGN THE LOADED GLB MODEL CLEANLY ONTO y = 0.00
+  // =========================================================================
+  const modelRoot = new THREE.Group();
+  const glbScene = gltf.scene;
+  modelRoot.add(glbScene);
+  root.add(modelRoot);
+
+  // Measure raw bounds and normalize uniformly to 8.05 world units tall, centered on plinth
+  glbScene.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(glbScene);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const targetHeight = 8.05;
+  const scaleFactor = rawSize.y > 0.001 ? targetHeight / rawSize.y : 1;
+  glbScene.scale.setScalar(scaleFactor);
+  glbScene.position.set(
+    -rawCenter.x * scaleFactor,
+    -rawBox.min.y * scaleFactor - 0.015, // tiny 1.5cm seat into plaza snow prevents any hairline gap
+    -rawCenter.z * scaleFactor,
+  );
+  modelRoot.updateMatrixWorld(true);
+
+  // Inspect meshes & compute exact world-space landmarks from the real GLB
+  let bodyMesh: THREE.Mesh | null = null;
+  let textFrontMaterial: THREE.MeshStandardMaterial | null = null;
+  let textSideMaterial: THREE.MeshStandardMaterial | null = null;
+  const signBox = new THREE.Box3();
+  let totalTriangles = 0;
+
+  glbScene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+
+    const geo = obj.geometry as THREE.BufferGeometry;
+    if (geo.index) {
+      totalTriangles += Math.round(geo.index.count / 3);
+    } else if (geo.attributes.position) {
+      totalTriangles += Math.round(geo.attributes.position.count / 3);
+    }
+
+    const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isTextMesh =
+      obj.name.includes('HappyChristmas') ||
+      (obj.parent?.name.includes('HappyChristmas') ?? false) ||
+      matList.some((m) => m.name.includes('Text_'));
+
+    if (isTextMesh) {
+      signBox.expandByObject(obj);
+      for (const m of matList) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          if (m.name.includes('Front') || m.name.includes('WarmWhite')) {
+            textFrontMaterial = m;
+            m.emissive.set('#ffe29c');
+            m.emissiveIntensity = 0.05;
+          } else {
+            textSideMaterial = m;
+            m.emissive.set('#ffb844');
+            m.emissiveIntensity = 0.02;
+          }
+        }
+      }
+    } else {
+      bodyMesh = obj;
+    }
+  });
+
+  const worldBox = new THREE.Box3().setFromObject(glbScene);
+  const signCenter = new THREE.Vector3();
+  if (!signBox.isEmpty()) {
+    signBox.getCenter(signCenter);
+  } else {
+    signCenter.set(-0.88, 2.8, 0.72);
+  }
+
+  // Tree vertical trunk axis passes directly through the star apex & behind HappyChristmas_3D
+  const treeAxisX = signCenter.x;
+  const treeAxisZ = worldBox.min.z + (worldBox.max.z - worldBox.min.z) * 0.37;
+  const treeHeight = Math.max(1, worldBox.max.y);
+  // Right-side giant bear + checkered gift box starts cleanly right of the tree's right flank
+  const bearZoneX = treeAxisX + 1.65;
+
+  const starCenter = new THREE.Vector3(treeAxisX, treeHeight - 0.34, treeAxisZ);
+  const archCenter = new THREE.Vector3(treeAxisX, 1.15, signBox.isEmpty() ? 0.9 : signBox.max.z + 0.15);
+  const bearCenter = new THREE.Vector3(bearZoneX + 0.95, 1.65, 0.45);
+
+  // =========================================================================
+  // 3. INJECT UNIFIED PBR SHADERS (Elastic Sway + World-Normal Snow + Texture Bulbs)
+  // =========================================================================
+  const uniforms = createGlbEffectUniforms(treeAxisX, treeAxisZ, treeHeight, bearZoneX);
+
+  glbScene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isTextMesh =
+      obj.name.includes('HappyChristmas') ||
+      (obj.parent?.name.includes('HappyChristmas') ?? false) ||
+      matList.some((m) => m.name.includes('Text_'));
+
+    for (const m of matList) {
+      if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+      if (isTextMesh) {
+        patchGlbMaterialWithHolidayEffects(m, uniforms, {
+          enableSnow: true,
+          enableTextureLights: false,
+          snowStrength: 0.3, // subtle frost dusting on top of 3D letters so text stays readable
+          cacheKey: `glb-text-${m.name}-v1`,
+        });
+      } else {
+        // Ensure crisp anisotropy on 4K WebP textures for sharp close-up viewing
+        for (const tex of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
+          if (tex) tex.anisotropy = 8;
+        }
+        patchGlbMaterialWithHolidayEffects(m, uniforms, {
+          enableSnow: true,
+          enableTextureLights: true,
+          snowStrength: 1.0,
+          cacheKey: `glb-body-${m.name}-v1`,
+        });
+      }
+    }
+  });
+
+  // =========================================================================
+  // 4. MOUNT SCULPTED PLUSH 3D TEDDY BEARS + SAMPLE SURFACE SNOW + SNAP BULBS
+  // =========================================================================
+  const replacementBears = buildReplacementPlushBears(palette, uniforms);
+  root.add(replacementBears.group);
+
+  let snowSurfaceSamples: Map<SnowPatchId, THREE.Vector3[]> = new Map();
+  let snowSampleCount = 0;
+  let snappedBulbCount = 0;
+  let snappedGarlandBulbsMat = new THREE.MeshStandardMaterial();
+  let snappedMarqueeBulbsMat = new THREE.MeshStandardMaterial();
+
+  if (bodyMesh) {
+    const sampled = sampleUpwardSurfacePoints(bodyMesh, bearZoneX);
+    snowSurfaceSamples = sampled.samples;
+    snowSampleCount = sampled.totalCollected;
+
+    const snapped = buildSurfaceSnapped3DBulbs(
+      bodyMesh,
+      treeAxisX,
+      treeAxisZ,
+      treeHeight,
+      signBox,
+      uniforms,
+      geometries,
+      materials,
+    );
+    root.add(snapped.group);
+    snappedGarlandBulbsMat = snapped.garlandMat;
+    snappedMarqueeBulbsMat = snapped.marqueeMat;
+    snappedBulbCount = snapped.count;
+  }
+
+  // =========================================================================
+  // 5. CROWNING STAR RADIANCE HALO + REAL 3D WARM POINT LIGHTS
+  // =========================================================================
+  const starHaloGroup = new THREE.Group();
+  starHaloGroup.position.copy(starCenter);
+  const rayGeo = new THREE.OctahedronGeometry(0.052, 0);
+  geometries.push(rayGeo);
+  const rayMat = new THREE.MeshBasicMaterial({
+    color: '#fff1b8',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  materials.push(rayMat);
+
+  for (let i = 0; i < 4; i++) {
+    const ray = new THREE.Mesh(rayGeo, rayMat);
+    const len = i < 2 ? 1.48 : 1.02;
+    ray.scale.set(0.4, len / 0.052, 0.4);
+    ray.rotation.z = (i * Math.PI) / 4;
+    starHaloGroup.add(ray);
+  }
+  root.add(starHaloGroup);
+
+  // Warm 3D lights bathing the high-res 4K normal-mapped model & snowy plaza deck
+  const archPointLight = new THREE.PointLight('#ffbd5e', 0, 5.8, 1.5);
+  archPointLight.position.set(archCenter.x, archCenter.y + 0.35, archCenter.z + 0.55);
+  root.add(archPointLight);
+
+  const treeWarmFillLight = new THREE.PointLight('#ffc36b', 0, 10.5, 1.4);
+  treeWarmFillLight.position.set(signCenter.x + 0.25, signCenter.y + 0.55, signCenter.z + 2.15);
+  root.add(treeWarmFillLight);
+
+  const starPointLight = new THREE.PointLight('#ffe294', 0, 7.2, 1.45);
+  starPointLight.position.set(starCenter.x, starCenter.y, starCenter.z + 0.45);
+  root.add(starPointLight);
+
+  return {
+    root,
+    modelRoot,
+    uniforms,
+    starHaloGroup,
+    textFrontMaterial,
+    textSideMaterial,
+    snappedGarlandBulbsMat,
+    snappedMarqueeBulbsMat,
+    archPointLight,
+    treeWarmFillLight,
+    starPointLight,
+    snowSurfaceSamples,
+    landmarks: {
+      treeAxisX,
+      treeAxisZ,
+      treeHeight,
+      starCenter,
+      signCenter,
+      archCenter,
+      bearCenter,
+    },
+    stats: {
+      totalTriangles,
+      snappedBulbCount,
+      snowSampleCount,
+    },
+    dispose() {
+      replacementBears.dispose();
+      for (const g of geometries) g.dispose();
+      for (const m of materials) m.dispose();
+      for (const t of textures) t.dispose();
+      glbScene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.map?.dispose();
+              m.normalMap?.dispose();
+              m.roughnessMap?.dispose();
+              m.metalnessMap?.dispose();
+            }
+            m.dispose();
+          }
+        }
+      });
+    },
+  };
+}

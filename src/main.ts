@@ -56,6 +56,10 @@ async function waitForDisplayFonts(timeoutMs = 1200): Promise<void> {
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLElement>('appShell');
   const webglStage = requireElement<HTMLElement>('webglStage');
+  const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
+  const loadingTitle = requireElement<HTMLElement>('loadingTitle');
+  const loadingProgressFill = requireElement<HTMLElement>('loadingProgressFill');
+  const loadingPercent = requireElement<HTMLElement>('loadingPercent');
   const orbitHint = requireElement<HTMLElement>('orbitHint');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
@@ -76,6 +80,7 @@ async function bootstrap(): Promise<void> {
       orbitHint.classList.add('is-hidden');
     });
   } catch (err) {
+    loadingOverlay.classList.add('is-hidden');
     const fallback = document.createElement('div');
     fallback.className = 'webgl-fallback';
     fallback.textContent =
@@ -85,7 +90,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  // Optional URL param (?angle=32) for deterministic side-angle inspection without altering normal UX
+  // Optional URL params (?angle=32, ?focus=giant-bear | arch-bear) for deterministic inspection
   const urlParams = new URLSearchParams(window.location.search);
   const angleParam = urlParams.get('angle');
   if (angleParam !== null) {
@@ -94,6 +99,11 @@ async function bootstrap(): Promise<void> {
       stage.setCameraOrbitDeg(parsed, 5, true);
       orbitHint.classList.add('is-hidden');
     }
+  }
+  const focusParam = urlParams.get('focus');
+  if (focusParam === 'giant-bear' || focusParam === 'arch-bear') {
+    stage.setCameraFocusPreset(focusParam);
+    orbitHint.classList.add('is-hidden');
   }
 
   const sound = new HolidaySoundEngine();
@@ -126,13 +136,14 @@ async function bootstrap(): Promise<void> {
       statusHint.textContent = copy.hint;
     }
 
-    // Periodically mirror lightweight read-only 3D render telemetry to DOM attributes
     telemetryTick++;
-    if (telemetryTick % 15 === 1) {
+    if (telemetryTick % 12 === 1) {
       const stats = stage.getRenderStats();
+      appShell.dataset.modelReady = String(stats.modelReady);
       appShell.dataset.drawCalls = String(stats.drawCalls);
       appShell.dataset.triangles = String(stats.triangles);
-      appShell.dataset.foliageInstances = String(stats.foliageInstances);
+      appShell.dataset.snappedBulbs = String(stats.snappedBulbs);
+      appShell.dataset.snowSamples = String(stats.snowSamples);
       appShell.dataset.cameraAzimuth = String(stats.cameraAzimuthDeg);
     }
   };
@@ -160,7 +171,7 @@ async function bootstrap(): Promise<void> {
     stage.resize();
   });
 
-  // Initial sync & first render
+  // Start rendering ambient sky & snowflakes immediately while GLB downloads in background
   stage.render(0, state);
   syncDomHud(state);
 
@@ -185,8 +196,31 @@ async function bootstrap(): Promise<void> {
 
     window.requestAnimationFrame(frame);
   };
-
   window.requestAnimationFrame(frame);
+
+  // Load the high-fidelity optimized GLB Christmas tree model with progress feedback
+  try {
+    await stage.loadModel('./models/happy-christmas.glb', (frac) => {
+      const pct = Math.min(99, Math.max(6, Math.round(frac * 94)));
+      loadingProgressFill.style.width = `${pct}%`;
+      loadingPercent.textContent = `${pct}%`;
+      if (pct >= 90) {
+        loadingTitle.textContent = '正在铺上冬雪与灯光…';
+      }
+    });
+    loadingProgressFill.style.width = '100%';
+    loadingPercent.textContent = '100%';
+    stage.render(0, state);
+    telemetryTick = 0;
+    syncDomHud(state);
+    window.setTimeout(() => {
+      loadingOverlay.classList.add('is-hidden');
+    }, 160);
+  } catch (err) {
+    loadingTitle.textContent = '3D 模型加载失败，请刷新重试';
+    loadingPercent.textContent = '';
+    console.error('Failed to load GLB model:', err);
+  }
 }
 
 void bootstrap();
