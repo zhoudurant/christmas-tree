@@ -139,8 +139,6 @@ export interface GlbMaterialPatchOptions {
   readonly enableTextureLights: boolean;
   readonly snowStrength: number; // 1.0 for main tree Mesh_0, 0.32 for subtle frost cap on HappyChristmas_3D
   readonly cacheKey: string;
-  /** Shell-texture plush fur: rendered on an InstancedMesh where each instance is one shell layer. */
-  readonly furShell?: { readonly layers: number; readonly length: number; readonly density: number };
 }
 
 /**
@@ -160,7 +158,7 @@ export function patchGlbMaterialWithHolidayEffects(
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\n${VERTEX_SWAY_DECLARATIONS}\n${options.furShell ? 'varying vec3 vFurBase;\nvarying float vFurLayer;' : ''}`,
+        `#include <common>\n${VERTEX_SWAY_DECLARATIONS}`,
       )
       .replace(
         '#include <project_vertex>',
@@ -178,16 +176,6 @@ export function patchGlbMaterialWithHolidayEffects(
         #endif
         vCustomWorldNormal = normalize(normMat * objectNormal);
 
-        ${
-          options.furShell
-            ? `
-        vFurBase = rawWorldPos.xyz;
-        vFurLayer = float(gl_InstanceID + 1) / ${options.furShell.layers.toFixed(1)};
-        rawWorldPos.xyz += vCustomWorldNormal * (${options.furShell.length.toFixed(4)} * vFurLayer);
-        rawWorldPos.y -= ${(options.furShell.length * 0.35).toFixed(4)} * vFurLayer * vFurLayer;
-        `
-            : ''
-        }
         vec3 swayedWorld = applyHolidaySway(rawWorldPos.xyz);
 
         // Subtle tactile upward snow thickness puff on upward-facing upper ledges
@@ -209,30 +197,8 @@ export function patchGlbMaterialWithHolidayEffects(
     // 2. Fragment shader: volumetric world-normal snow + texture-guided tree bulb wake-up
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
-      `#include <common>\n${FRAGMENT_NOISE_HELPERS}\n${options.furShell ? 'varying vec3 vFurBase;\nvarying float vFurLayer;' : ''}`,
+      `#include <common>\n${FRAGMENT_NOISE_HELPERS}`,
     );
-
-    if (options.furShell) {
-      // Strands: each micro cell is one tuft whose length is its hash; it survives only on shells below that length.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        {
-          // Rotate the strand lattice off-axis + jitter each tuft centre so no concentric contour rings appear
-          mat3 furRot = mat3(0.788, -0.346, 0.509, 0.553, 0.731, -0.400, -0.234, 0.588, 0.774);
-          vec3 cellPos = furRot * vFurBase * ${options.furShell.density.toFixed(1)};
-          vec3 cell = floor(cellPos);
-          vec3 jitter = vec3(hash31(cell + 3.1), hash31(cell + 7.7), hash31(cell + 11.3)) - 0.5;
-          vec3 local = fract(cellPos) - 0.5 - jitter * 0.45;
-          float strandLen = 0.35 + 0.65 * hash31(cell);
-          float radius = 0.62 * (1.0 - vFurLayer / strandLen);
-          if (vFurLayer > strandLen || length(local) > radius) discard;
-          float tipTint = hash31(cell + 17.0);
-          diffuseColor.rgb *= mix(0.8, 1.06, vFurLayer) * (0.92 + 0.14 * tipTint);
-        }
-        `,
-      );
-    }
 
     if (options.enableSnow) {
       shader.fragmentShader = shader.fragmentShader

@@ -345,7 +345,7 @@ export function buildReplacementPlushBears(
   archBear.add(archBow);
 
   // Sculpted plush head (with cute Santa hat echoing the photo's festive archway bear)
-  const archHead = buildSculptedTeddyHead(archMats, true, geometries);
+  const archHead = buildSculptedTeddyHead(archMats, false, geometries);
   archHead.position.set(0, 0.91, 0.02);
   archHead.scale.setScalar(0.56);
   archBear.add(archHead);
@@ -409,95 +409,6 @@ export function buildReplacementPlushBears(
   giantCane.position.set(-0.56, 0.14, 0.26);
   giantCane.rotation.set(0.1, 0.24, 0.82);
   giantBear.add(giantCane);
-
-  // =========================================================================
-  // 3. HAND-CRAFTED DETAILS: toe-bean paw pads, plush stitch seams, shell fur
-  // =========================================================================
-  const stitchMat = new THREE.MeshStandardMaterial({ color: '#5a3018', roughness: 0.9 });
-  const padMat = archMats.snout.clone();
-  padMat.color.set('#d9a77e');
-  materials.push(stitchMat, padMat);
-  const beanGeo = new THREE.SphereGeometry(1, 14, 10);
-  geometries.push(beanGeo);
-
-  // Three little toe beans above each cream sole of the arch bear
-  for (const side of [-1, 1] as const) {
-    for (let k = -1; k <= 1; k++) {
-      const bean = new THREE.Mesh(beanGeo, padMat);
-      bean.scale.set(0.024, 0.022, 0.012);
-      bean.position.set(side * 0.15 + k * 0.042, 0.175 - Math.abs(k) * 0.012, 0.228);
-      archBear.add(bean);
-    }
-  }
-
-  // Stitched seam arcs: vertical seam down the tummy patch and across each crown
-  const addSeam = (
-    parent: THREE.Object3D,
-    radius: number,
-    arc: number,
-    pos: THREE.Vector3,
-    rot: THREE.Euler,
-  ): void => {
-    const seamGeo = new THREE.TorusGeometry(radius, 0.0055, 6, 40, arc);
-    geometries.push(seamGeo);
-    const seam = new THREE.Mesh(seamGeo, stitchMat);
-    seam.position.copy(pos);
-    seam.rotation.copy(rot);
-    parent.add(seam);
-    // Dashed cross-stitches along the seam
-    const steps = Math.round(arc * radius * 38);
-    for (let i = 1; i < steps; i++) {
-      const a = (i / steps) * arc;
-      const dash = new THREE.Mesh(beanGeo, stitchMat);
-      dash.scale.set(0.004, 0.016, 0.004);
-      dash.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
-      dash.rotation.z = a;
-      seam.add(dash);
-    }
-  };
-  addSeam(archBear, 0.2, Math.PI * 0.62, new THREE.Vector3(0, 0.44, 0.06), new THREE.Euler(0, Math.PI / 2, Math.PI * 0.69));
-  addSeam(archHead, 0.5, Math.PI * 0.5, new THREE.Vector3(0, 0, 0), new THREE.Euler(0, Math.PI / 2, Math.PI * 0.25));
-  addSeam(giantHead, 0.5, Math.PI * 0.42, new THREE.Vector3(0, 0, 0), new THREE.Euler(0, Math.PI / 2, Math.PI * 0.08));
-
-  // Shell fur: every fur-coloured part gets 14 stacked strand shells in one instanced draw call
-  const FUR_LAYERS = 14;
-  const makeFurShellMat = (base: THREE.MeshPhysicalMaterial, outdoor: boolean, key: string): THREE.MeshPhysicalMaterial => {
-    const m = base.clone();
-    m.bumpMap = null;
-    materials.push(m);
-    patchGlbMaterialWithHolidayEffects(m, uniforms, {
-      enableSnow: outdoor,
-      enableTextureLights: false,
-      snowStrength: outdoor ? 0.92 : 0,
-      cacheKey: `plush-fur-${key}-v1`,
-      furShell: { layers: FUR_LAYERS, length: (outdoor ? 0.045 : 0.026) * (key.includes('snout') ? 0.4 : 1), density: outdoor ? 150 : 230 },
-    });
-    return m;
-  };
-  const furTargets: [THREE.Object3D, THREE.Material, THREE.MeshPhysicalMaterial][] = [
-    [giantBear, giantMats.fur, makeFurShellMat(giantMats.fur, true, 'giant')],
-    [giantBear, giantMats.snout, makeFurShellMat(giantMats.snout, true, 'giant-snout')],
-    [archBear, archMats.fur, makeFurShellMat(archMats.fur, false, 'arch')],
-    [archBear, archMats.snout, makeFurShellMat(archMats.snout, false, 'arch-snout')],
-  ];
-  const identity = new THREE.Matrix4();
-  for (const [root, srcMat, shellMat] of furTargets) {
-    const sources: THREE.Mesh[] = [];
-    root.traverse((o) => {
-      if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.material === srcMat) sources.push(o);
-    });
-    for (const src of sources) {
-      const shells = new THREE.InstancedMesh(src.geometry, shellMat, FUR_LAYERS);
-      for (let i = 0; i < FUR_LAYERS; i++) shells.setMatrixAt(i, identity);
-      shells.position.copy(src.position);
-      shells.rotation.copy(src.rotation);
-      shells.scale.copy(src.scale);
-      shells.castShadow = false;
-      shells.receiveShadow = true;
-      shells.frustumCulled = false;
-      src.parent?.add(shells);
-    }
-  }
 
   return {
     group,
