@@ -11,17 +11,35 @@
       name="description"
       content="左右晃动滑块抖落冬雪，继续搓动逐层点亮 3D 立体圣诞树与八音盒双熊。"
     />
-    <script type="module" crossorigin src="./assets/index-BkIObOEc.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DOzeBrfW.css">
+    <script type="module" crossorigin src="./assets/index-Bvbu2zQc.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BCr2-Lla.css">
   </head>
   <body>
-    <main class="app-shell" id="appShell" data-phase="snow_covered" data-night="false">
+    <main
+      class="app-shell"
+      id="appShell"
+      data-phase="snow_covered"
+      data-night="false"
+      data-model-ready="false"
+    >
       <!-- Full-viewport Three.js WebGL2 3D Stage -->
       <div
         id="webglStage"
         class="webgl-stage"
         aria-label="杭州嘉里中心原型 3D 圣诞树与大熊八音盒场景，可左右轻拖旋转视角"
       ></div>
+
+      <!-- Subtle loading indicator while high-fidelity GLB model downloads & decodes -->
+      <div class="loading-overlay" id="loadingOverlay" role="status" aria-live="polite">
+        <div class="loading-card">
+          <div class="loading-icon" aria-hidden="true">🎄</div>
+          <p class="loading-title" id="loadingTitle">正在布置 3D 圣诞树…</p>
+          <div class="loading-track">
+            <div class="loading-bar" id="loadingProgressFill"></div>
+          </div>
+          <span class="loading-percent" id="loadingPercent">0%</span>
+        </div>
+      </div>
 
       <!-- Subtle top-left 3D orbit hint (fades out once user tries rotating) -->
       <div class="orbit-hint" id="orbitHint" aria-hidden="true">
