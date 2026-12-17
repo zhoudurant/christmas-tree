@@ -72,13 +72,28 @@ async function bootstrap(): Promise<void> {
   const muteLabel = requireElement<HTMLElement>('muteLabel');
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
 
-  await waitForDisplayFonts();
+  const urlParams = new URLSearchParams(window.location.search);
+  const tierParam = urlParams.get('tier');
+  const isMobileTier =
+    tierParam === 'mobile'
+      ? true
+      : tierParam === 'desktop'
+        ? false
+        : window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
+  appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
+
+  // Warm display fonts in parallel instead of delaying 3D model download
+  void waitForDisplayFonts();
 
   let stage: ChristmasTree3DStage;
   try {
-    stage = new ChristmasTree3DStage(webglStage, () => {
-      orbitHint.classList.add('is-hidden');
-    });
+    stage = new ChristmasTree3DStage(
+      webglStage,
+      () => {
+        orbitHint.classList.add('is-hidden');
+      },
+      isMobileTier,
+    );
   } catch (err) {
     loadingOverlay.classList.add('is-hidden');
     const fallback = document.createElement('div');
@@ -91,7 +106,6 @@ async function bootstrap(): Promise<void> {
   }
 
   // Optional URL params (?angle=32, ?focus=giant-bear | arch-bear) for deterministic inspection
-  const urlParams = new URLSearchParams(window.location.search);
   const angleParam = urlParams.get('angle');
   if (angleParam !== null) {
     const parsed = Number(angleParam);
@@ -198,16 +212,25 @@ async function bootstrap(): Promise<void> {
   };
   window.requestAnimationFrame(frame);
 
-  // Load the high-fidelity optimized GLB Christmas tree model with progress feedback
+  // Load all 3 optimized GLB models in parallel (mobile tier ~3.5 MB, desktop tier ~13.8 MB)
+  const modelDir = isMobileTier ? './models/mobile' : './models';
   try {
-    await stage.loadModel('./models/happy-christmas.glb', (frac) => {
-      const pct = Math.min(99, Math.max(6, Math.round(frac * 94)));
-      loadingProgressFill.style.width = `${pct}%`;
-      loadingPercent.textContent = `${pct}%`;
-      if (pct >= 90) {
-        loadingTitle.textContent = '正在铺上冬雪与灯光…';
-      }
-    });
+    await stage.loadModel(
+      {
+        treeUrl: `${modelDir}/happy-christmas.glb`,
+        archBearUrl: `${modelDir}/arch-bear.glb`,
+        giantBearUrl: `${modelDir}/giant-bear.glb`,
+        isMobile: isMobileTier,
+      },
+      (frac) => {
+        const pct = Math.min(99, Math.max(6, Math.round(frac * 94)));
+        loadingProgressFill.style.width = `${pct}%`;
+        loadingPercent.textContent = `${pct}%`;
+        if (pct >= 90) {
+          loadingTitle.textContent = '正在铺上冬雪与灯光…';
+        }
+      },
+    );
     loadingProgressFill.style.width = '100%';
     loadingPercent.textContent = '100%';
     stage.render(0, state);

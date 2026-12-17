@@ -9,13 +9,13 @@ import sharp from 'sharp';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..');
+const RAW_DIR = path.join(PROJECT_ROOT, 'raw-assets');
+const PUBLIC_MODELS_DIR = path.join(PROJECT_ROOT, 'public', 'models');
+const MOBILE_MODELS_DIR = path.join(PUBLIC_MODELS_DIR, 'mobile');
 
-const SOURCE_GLB =
-  process.argv[2] ||
-  path.join(PROJECT_ROOT, 'raw-assets', '20261217134452_f6bd6022_HappyChristmas.glb');
-const OUTPUT_GLB =
-  process.argv[3] ||
-  path.join(PROJECT_ROOT, 'public', 'models', 'happy-christmas.glb');
+const TREE_SOURCE_GLB = path.join(RAW_DIR, '20261217134452_f6bd6022_HappyChristmas.glb');
+const ARCH_BEAR_SOURCE_GLB = path.join(RAW_DIR, '20261217203048_2d173909.glb');
+const GIANT_BEAR_SOURCE_GLB = path.join(RAW_DIR, '20261217204048_f256f2ba.glb');
 
 function countMeshTriangles(mesh) {
   let tris = 0;
@@ -39,16 +39,14 @@ function sumTextureBytes(doc) {
 }
 
 /**
- * Surgically removes ONLY the two deformed AI-generated bears from Mesh_0
- * (leaving the tree, baroque pediment, golden archway pedestal, curtains, front candy canes,
- * checkered gift box, and right white starburst wands 100% intact).
+ * Computes world-space bounding box of all meshes in a glTF document.
  */
-function exciseMeltedBearsFromBodyMesh(doc) {
-  const nodes = doc.getRoot().listNodes();
-  let minX = 9, minY = 9, minZ = 9, maxX = -9, maxY = -9, maxZ = -9;
+function computeDocumentBounds(doc) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const tmp = [0, 0, 0];
 
-  for (const node of nodes) {
+  for (const node of doc.getRoot().listNodes()) {
     const mesh = node.getMesh();
     if (!mesh) continue;
     const m = node.getWorldMatrix();
@@ -69,48 +67,41 @@ function exciseMeltedBearsFromBodyMesh(doc) {
       }
     }
   }
+  return { minX, minY, minZ, maxX, maxY, maxZ };
+}
 
+/**
+ * Removes from the main Christmas tree Mesh_0:
+ * 1) The deformed old archway bear (leaving golden circular pedestal & archway frame intact)
+ * 2) The ENTIRE old right-side checkered box + old melted giant bear + old jagged starburst wands
+ *    (cleanly separated from the tree by an open air gap at x > 0.94, replaced wholesale by the new giant-bear.glb).
+ */
+function exciseOldBearsAndRightBoxFromTree(doc) {
+  const { minX, minY, minZ, maxX, maxY, maxZ } = computeDocumentBounds(doc);
   const scale = 8.05 / (maxY - minY);
   const cx = (minX + maxX) / 2;
   const cz = (minZ + maxZ) / 2;
 
-  const isInsideMeltedBear = (wx, wy, wz) => {
-    // 1. Inner archway bear core (above golden circular pedestal y=0.195, in front of rear curtain z=1.14)
+  const isInsideRemovedRegion = (wx, wy, wz) => {
+    // 1. Old inner archway bear core + outstretched arms & floating ribbon scraps
     if (wx > -1.07 && wx < -0.44 && wy > 0.195 && wy < 0.965 && wz > 1.14 && wz < 1.92) {
       return 'arch';
     }
-    // 1b. Inner archway bear outstretched arms & floating mangled candy cane / red ribbon scraps
     if (wx > -1.30 && wx < -0.34 && wy > 0.46 && wy < 0.96 && wz > 1.12 && wz < 1.92) {
       return 'arch';
     }
-    // 2. Right giant bear popping out above checkered gift box rim (y > 1.005, clear of right wands x > 2.41)
-    if (wx > 1.08 && wx < 2.41 && wy > 1.005 && wy < 2.20 && wz > 0.36 && wz < 1.56) {
-      return 'giant';
+    // 2. ENTIRE old right-side checkered gift box + melted giant bear + old wands (zero tree foliage overlap!)
+    if (wx > 0.94 && wy < 2.35 && wz > 0.25) {
+      return 'giantBox';
     }
-    // 2b. Right giant bear's mangled left candy cane arm reaching toward tree (cleanly forward of baroque wing)
-    if (wx > 0.84 && wx <= 1.12 && wy > 1.04 && wy < 1.62 && wz > 0.72 && wz < 1.44) {
-      return 'giant';
-    }
-    // 2c. Lingering rear half of the old curved candy cane hook floating in the air gap beside the baroque wing
-    if (wx > 0.86 && wx <= 1.16 && wy > 1.18 && wy < 1.54 && wz > 0.31 && wz <= 0.75) {
-      return 'giant';
-    }
-    // 2d. Shallow interior cavity strictly INSIDE the rotated checkered box walls (clears old brown arm sliver at y=0.91..1.01)
-    if (wy > 0.91 && wy <= 1.01 && wx > 1.20 && wx < 2.48 && wz > 0.55 && wz < 1.65) {
-      const dx = wx - 1.84;
-      const dz = wz - 1.08;
-      const cosR = Math.cos(0.32);
-      const sinR = Math.sin(0.32);
-      const lx = dx * cosR + dz * sinR;
-      const lz = -dx * sinR + dz * cosR;
-      if (lx > -0.46 && lx < 0.48 && lz > -0.34 && lz < 0.34) {
-        return 'giant';
-      }
+    // 2b. Lingering old candy cane hook sticking slightly into the air gap beside the baroque wing
+    if (wx > 0.84 && wx <= 0.95 && wy > 1.04 && wy < 1.62 && wz > 0.31 && wz < 1.44) {
+      return 'giantBox';
     }
     return null;
   };
 
-  for (const node of nodes) {
+  for (const node of doc.getRoot().listNodes()) {
     const mesh = node.getMesh();
     if (!mesh || mesh.getName().includes('HappyChristmas')) continue;
     const bm = node.getWorldMatrix();
@@ -123,8 +114,7 @@ function exciseMeltedBearsFromBodyMesh(doc) {
       const srcIndices = idxAcc.getArray();
       const kept = [];
       let removedArch = 0;
-      let removedGiant = 0;
-
+      let removedGiantBox = 0;
       const p0 = [0, 0, 0];
       const p1 = [0, 0, 0];
       const p2 = [0, 0, 0];
@@ -151,13 +141,13 @@ function exciseMeltedBearsFromBodyMesh(doc) {
         const my = (w0[1] + w1[1] + w2[1]) / 3;
         const mz = (w0[2] + w1[2] + w2[2]) / 3;
 
-        const hit = isInsideMeltedBear(mx, my, mz);
+        const hit = isInsideRemovedRegion(mx, my, mz);
         if (hit === 'arch') {
           removedArch++;
           continue;
         }
-        if (hit === 'giant') {
-          removedGiant++;
+        if (hit === 'giantBox') {
+          removedGiantBox++;
           continue;
         }
         kept.push(i0, i1, i2);
@@ -165,17 +155,88 @@ function exciseMeltedBearsFromBodyMesh(doc) {
 
       idxAcc.setArray(new Uint32Array(kept));
       console.log(
-        `    excised melted bears from ${mesh.getName()}: arch=${removedArch.toLocaleString()} tris, giant=${removedGiant.toLocaleString()} tris`,
+        `    [tree] excised old geometry: archBear=${removedArch.toLocaleString()} tris, oldRightBox+Bear=${removedGiantBox.toLocaleString()} tris`,
       );
     }
   }
 }
 
 /**
- * Surgically simplifies ONLY dense body meshes (e.g. Mesh_0) using MeshoptSimplifier,
- * leaving sculpted text meshes (`HappyChristmasCurve`) 100% untouched!
+ * Surgically extracts ONLY the standalone archway bear from raw-assets/20261217203048_2d173909.glb
+ * (stripping the surrounding duplicate archway pediment, columns, front candy canes, and stage floor).
  */
-function simplifyBodyMeshOnly(doc, ratio, maxError) {
+function extractOnlyArchBear(doc) {
+  const isInsideArchBear = (x, y, z) => {
+    if (y <= 0.104 || y >= 0.555) return false;
+    if (z <= -0.078 || z >= 0.138) return false;
+    if (y < 0.30) {
+      return x > -0.16 && x < 0.18;
+    }
+    if (y < 0.465) {
+      return x > -0.225 && x < 0.185;
+    }
+    return x > -0.148 && x < 0.165;
+  };
+
+  for (const node of doc.getRoot().listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    const bm = node.getWorldMatrix();
+
+    for (const prim of mesh.listPrimitives()) {
+      const idxAcc = prim.getIndices();
+      const posAcc = prim.getAttribute('POSITION');
+      if (!idxAcc || !posAcc) continue;
+
+      const srcIndices = idxAcc.getArray();
+      const kept = [];
+      let keptTris = 0;
+      let droppedTris = 0;
+      const p0 = [0, 0, 0];
+      const p1 = [0, 0, 0];
+      const p2 = [0, 0, 0];
+
+      const toW = (p) => [
+        bm[0] * p[0] + bm[4] * p[1] + bm[8] * p[2] + bm[12],
+        bm[1] * p[0] + bm[5] * p[1] + bm[9] * p[2] + bm[13],
+        bm[2] * p[0] + bm[6] * p[1] + bm[10] * p[2] + bm[14],
+      ];
+
+      for (let i = 0; i < srcIndices.length; i += 3) {
+        const i0 = srcIndices[i];
+        const i1 = srcIndices[i + 1];
+        const i2 = srcIndices[i + 2];
+        posAcc.getElement(i0, p0);
+        posAcc.getElement(i1, p1);
+        posAcc.getElement(i2, p2);
+
+        const w0 = toW(p0);
+        const w1 = toW(p1);
+        const w2 = toW(p2);
+        const mx = (w0[0] + w1[0] + w2[0]) / 3;
+        const my = (w0[1] + w1[1] + w2[1]) / 3;
+        const mz = (w0[2] + w1[2] + w2[2]) / 3;
+
+        if (isInsideArchBear(mx, my, mz)) {
+          kept.push(i0, i1, i2);
+          keptTris++;
+        } else {
+          droppedTris++;
+        }
+      }
+
+      idxAcc.setArray(new Uint32Array(kept));
+      console.log(
+        `    [arch-bear] extracted pure bear: kept=${keptTris.toLocaleString()} tris, stripped frame=${droppedTris.toLocaleString()} tris`,
+      );
+    }
+  }
+}
+
+/**
+ * Simplifies all eligible meshes in a document while preserving HappyChristmas_3D at 100% fidelity.
+ */
+function simplifyDocumentMeshes(doc, targetTris, maxError = 0.008) {
   for (const mesh of doc.getRoot().listMeshes()) {
     if (mesh.getName().includes('HappyChristmas')) continue;
     for (const prim of mesh.listPrimitives()) {
@@ -183,48 +244,46 @@ function simplifyBodyMeshOnly(doc, ratio, maxError) {
       const posAcc = prim.getAttribute('POSITION');
       if (!idxAcc || !posAcc) continue;
 
-      const srcIndices = idxAcc.getArray();
-      const srcPos = posAcc.getArray();
-      if (!(srcIndices instanceof Uint32Array || srcIndices instanceof Uint16Array)) continue;
-      if (!(srcPos instanceof Float32Array)) continue;
+      const srcIndices = new Uint32Array(idxAcc.getArray());
+      const srcPositions = new Float32Array(posAcc.getArray());
+      const currentTris = Math.floor(srcIndices.length / 3);
+      if (currentTris <= targetTris) continue;
 
-      const indices32 = srcIndices instanceof Uint32Array ? srcIndices : new Uint32Array(srcIndices);
-      const targetIndexCount = Math.max(3, Math.floor((indices32.length * ratio) / 3) * 3);
-
-      const [dstIndices, achievedError] = MeshoptSimplifier.simplify(
-        indices32,
-        srcPos,
+      const targetIndexCount = Math.max(3000, Math.floor(targetTris) * 3);
+      const [dstIndices, err] = MeshoptSimplifier.simplify(
+        srcIndices,
+        srcPositions,
         3,
         targetIndexCount,
         maxError,
       );
-
       idxAcc.setArray(dstIndices);
       console.log(
-        `    simplified ${mesh.getName()}: ${(indices32.length / 3).toLocaleString()} -> ${(dstIndices.length / 3).toLocaleString()} tris (err=${achievedError.toFixed(5)})`,
+        `    simplified ${mesh.getName() || 'Mesh'}: ${currentTris.toLocaleString()} -> ${(dstIndices.length / 3).toLocaleString()} tris (err=${err.toFixed(5)})`,
       );
     }
   }
 }
 
-async function runProfile(io, srcBytes, profile) {
-  const t0 = performance.now();
-  const doc = await io.readBinary(srcBytes);
+async function optimizeSingleAsset(io, opts) {
+  const t0 = Date.now();
+  const doc = await io.read(opts.sourcePath);
 
-  exciseMeltedBearsFromBodyMesh(doc);
-
-  if (profile.simplifyRatio < 1) {
-    simplifyBodyMeshOnly(doc, profile.simplifyRatio, profile.simplifyError);
+  if (opts.preProcess) {
+    opts.preProcess(doc);
   }
 
+  simplifyDocumentMeshes(doc, opts.targetTris, opts.maxError ?? 0.01);
+
   await doc.transform(
-    dedup(),
     prune(),
+    dedup(),
     textureCompress({
       encoder: sharp,
       targetFormat: 'webp',
-      resize: [profile.maxTexSize, profile.maxTexSize],
-      quality: profile.webpQuality,
+      resize: [opts.texMax, opts.texMax],
+      quality: opts.webpQuality,
+      effort: 5,
     }),
     meshopt({
       encoder: MeshoptEncoder,
@@ -233,93 +292,100 @@ async function runProfile(io, srcBytes, profile) {
   );
 
   doc.createExtension(EXTMeshoptCompression).setRequired(true);
+  fs.mkdirSync(path.dirname(opts.outputPath), { recursive: true });
+  await io.write(opts.outputPath, doc);
 
-  const outBytes = await io.writeBinary(doc);
-  const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
-  const meshBreakdown = doc.getRoot().listMeshes().map((m) => `${m.getName()}:${countMeshTriangles(m).toLocaleString()}`);
+  const outBytes = fs.statSync(opts.outputPath).size;
+  const texBytes = sumTextureBytes(doc);
   const totalTris = doc
     .getRoot()
     .listMeshes()
-    .reduce((acc, m) => acc + countMeshTriangles(m), 0);
+    .reduce((sum, m) => sum + countMeshTriangles(m), 0);
+  const sec = ((Date.now() - t0) / 1000).toFixed(1);
 
-  return {
-    name: profile.name,
-    summary: profile.summary,
-    outBytes,
-    fileMB: +(outBytes.byteLength / (1024 * 1024)).toFixed(2),
-    texMB: +(sumTextureBytes(doc) / (1024 * 1024)).toFixed(2),
-    triangles: totalTris,
-    meshBreakdown,
-    elapsedSec,
-  };
+  console.log(
+    `  ✅ ${opts.label}: ${(outBytes / 1024 / 1024).toFixed(2)} MB (贴图 ${(texBytes / 1024 / 1024).toFixed(2)} MB) | ${totalTris.toLocaleString()} tris | ${sec}s -> ${path.relative(PROJECT_ROOT, opts.outputPath)}`,
+  );
+  return outBytes;
 }
 
 async function main() {
-  if (!fs.existsSync(SOURCE_GLB)) {
-    throw new Error(`Source GLB not found: ${SOURCE_GLB}`);
-  }
-
   await MeshoptDecoder.ready;
   await MeshoptEncoder.ready;
   await MeshoptSimplifier.ready;
 
-  const io = new NodeIO()
-    .registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({
-      'meshopt.decoder': MeshoptDecoder,
-      'meshopt.encoder': MeshoptEncoder,
-    });
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
+    'meshopt.decoder': MeshoptDecoder,
+    'meshopt.encoder': MeshoptEncoder,
+  });
 
-  const srcBytes = new Uint8Array(fs.readFileSync(SOURCE_GLB));
-  const srcMB = (srcBytes.byteLength / (1024 * 1024)).toFixed(2);
-  console.log(`原始模型: ${SOURCE_GLB} (${srcMB} MB)`);
-  console.log('=== GLB 高保真网页轻量化原型对比实验（HappyChristmas_3D 100% 原精度保留）===');
+  console.log('=== 1. 构建桌面高清档（4K 主树 + 2K 双熊）===');
+  const desktopTreeBytes = await optimizeSingleAsset(io, {
+    label: 'Desktop Tree',
+    sourcePath: TREE_SOURCE_GLB,
+    outputPath: path.join(PUBLIC_MODELS_DIR, 'happy-christmas.glb'),
+    preProcess: exciseOldBearsAndRightBoxFromTree,
+    targetTris: 460_000,
+    maxError: 0.008,
+    texMax: 4096,
+    webpQuality: 82,
+  });
+  const desktopArchBytes = await optimizeSingleAsset(io, {
+    label: 'Desktop Arch Bear',
+    sourcePath: ARCH_BEAR_SOURCE_GLB,
+    outputPath: path.join(PUBLIC_MODELS_DIR, 'arch-bear.glb'),
+    preProcess: extractOnlyArchBear,
+    targetTris: 42_000,
+    maxError: 0.012,
+    texMax: 2048,
+    webpQuality: 84,
+  });
+  const desktopGiantBytes = await optimizeSingleAsset(io, {
+    label: 'Desktop Giant Bear+Box',
+    sourcePath: GIANT_BEAR_SOURCE_GLB,
+    outputPath: path.join(PUBLIC_MODELS_DIR, 'giant-bear.glb'),
+    targetTris: 95_000,
+    maxError: 0.012,
+    texMax: 2048,
+    webpQuality: 84,
+  });
 
-  const profiles = [
-    {
-      name: 'P1_ultra_4k_850k',
-      summary: '极限细节档（4K WebP + 42% 保形减面 + 字牌 100% 原始精度）',
-      simplifyRatio: 0.42,
-      simplifyError: 0.002,
-      maxTexSize: 4096,
-      webpQuality: 90,
-    },
-    {
-      name: 'P2_high_4k_550k',
-      summary: '高保真推荐档（4K WebP + ~55 万面流畅保形 + 字牌 100% 原始精度）',
-      simplifyRatio: 0.27,
-      simplifyError: 0.003,
-      maxTexSize: 4096,
-      webpQuality: 88,
-    },
-    {
-      name: 'P3_fast_3k_360k',
-      summary: '轻快高质档（3K WebP + ~36 万面 + 字牌 100% 原始精度）',
-      simplifyRatio: 0.18,
-      simplifyError: 0.004,
-      maxTexSize: 3072,
-      webpQuality: 86,
-    },
-  ];
+  console.log('\n=== 2. 构建手机轻快档（2K 主树 + 1K 双熊，提速 3-4 倍）===');
+  const mobileTreeBytes = await optimizeSingleAsset(io, {
+    label: 'Mobile Tree',
+    sourcePath: TREE_SOURCE_GLB,
+    outputPath: path.join(MOBILE_MODELS_DIR, 'happy-christmas.glb'),
+    preProcess: exciseOldBearsAndRightBoxFromTree,
+    targetTris: 120_000,
+    maxError: 0.018,
+    texMax: 2048,
+    webpQuality: 70,
+  });
+  const mobileArchBytes = await optimizeSingleAsset(io, {
+    label: 'Mobile Arch Bear',
+    sourcePath: ARCH_BEAR_SOURCE_GLB,
+    outputPath: path.join(MOBILE_MODELS_DIR, 'arch-bear.glb'),
+    preProcess: extractOnlyArchBear,
+    targetTris: 14_000,
+    maxError: 0.02,
+    texMax: 1024,
+    webpQuality: 72,
+  });
+  const mobileGiantBytes = await optimizeSingleAsset(io, {
+    label: 'Mobile Giant Bear+Box',
+    sourcePath: GIANT_BEAR_SOURCE_GLB,
+    outputPath: path.join(MOBILE_MODELS_DIR, 'giant-bear.glb'),
+    targetTris: 30_000,
+    maxError: 0.02,
+    texMax: 1024,
+    webpQuality: 72,
+  });
 
-  const results = [];
-  for (const p of profiles) {
-    const res = await runProfile(io, srcBytes, p);
-    results.push(res);
-    console.log(
-      `\n[${res.name}] ${res.summary}\n` +
-        `  体积: ${res.fileMB} MB (其中贴图 ${res.texMB} MB) | 总三角面: ${res.triangles.toLocaleString()} (${res.meshBreakdown.join(', ')}) | 耗时: ${res.elapsedSec}s`,
-    );
-  }
-
-  const chosen =
-    results.find((r) => r.name === 'P2_high_4k_550k' && r.fileMB >= 9 && r.fileMB <= 20) ||
-    results.find((r) => r.fileMB <= 20) ||
-    results[results.length - 1];
-
-  fs.mkdirSync(path.dirname(OUTPUT_GLB), { recursive: true });
-  fs.writeFileSync(OUTPUT_GLB, chosen.outBytes);
-  console.log(`\n✅ 已选定 [${chosen.name}] 写入网页资产: ${OUTPUT_GLB} (${chosen.fileMB} MB)`);
+  const desktopTotal = (desktopTreeBytes + desktopArchBytes + desktopGiantBytes) / 1024 / 1024;
+  const mobileTotal = (mobileTreeBytes + mobileArchBytes + mobileGiantBytes) / 1024 / 1024;
+  console.log(
+    `\n🎉 全部 6 个资产构建完成：桌面端合计 ${desktopTotal.toFixed(2)} MB | 手机端合计 ${mobileTotal.toFixed(2)} MB`,
+  );
 }
 
 main().catch((err) => {

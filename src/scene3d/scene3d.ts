@@ -5,7 +5,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { SimulationEvent, TreeSimulationState } from '../engine/types';
-import { loadGlbChristmasTreeAssembly, type GlbTreeAssembly } from './glbTreeLoader';
+import {
+  loadGlbChristmasTreeAssembly,
+  type GlbSceneAssetUrls,
+  type GlbTreeAssembly,
+} from './glbTreeLoader';
 import { createHolidayMaterialPalette } from './materials';
 import { ParticleSystem3D } from './particles3d';
 
@@ -129,16 +133,19 @@ export class ChristmasTree3DStage {
   private lastSceneDrawCalls = 0;
   private lastSceneTriangles = 0;
 
-  constructor(container: HTMLElement, onOrbitUsed: () => void) {
+  private readonly isMobile: boolean;
+
+  constructor(container: HTMLElement, onOrbitUsed: () => void, isMobile = false) {
     this.container = container;
     this.onOrbitUsed = onOrbitUsed;
+    this.isMobile = isMobile;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isMobile,
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
@@ -174,7 +181,8 @@ export class ChristmasTree3DStage {
     this.keyDirLight = new THREE.DirectionalLight('#fffaf2', 1.65);
     this.keyDirLight.position.set(6.5, 12.5, 8.5);
     this.keyDirLight.castShadow = true;
-    this.keyDirLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = isMobile ? 512 : 1024;
+    this.keyDirLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.keyDirLight.shadow.camera.near = 2;
     this.keyDirLight.shadow.camera.far = 30;
     const d = 6.2;
@@ -196,7 +204,7 @@ export class ChristmasTree3DStage {
     const height = Math.max(1, window.innerHeight);
     const rt = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: isMobile ? 0 : 4,
     });
     this.composer = new EffectComposer(this.renderer, rt);
     const renderPass = new RenderPass(this.scene, this.camera);
@@ -221,10 +229,10 @@ export class ChristmasTree3DStage {
   }
 
   public async loadModel(
-    modelUrl: string,
+    assets: GlbSceneAssetUrls,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
-    const loaded = await loadGlbChristmasTreeAssembly(modelUrl, this.palette, onProgress);
+    const loaded = await loadGlbChristmasTreeAssembly(assets, this.palette, onProgress);
     if (this.assembly) {
       this.scene.remove(this.assembly.root);
       this.assembly.dispose();
@@ -254,7 +262,11 @@ export class ChristmasTree3DStage {
 
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(width, height);
+    const bloomScale = this.isMobile ? 0.5 : 1;
+    this.bloomPass.resolution.set(
+      Math.max(1, Math.round(width * bloomScale)),
+      Math.max(1, Math.round(height * bloomScale)),
+    );
   }
 
   public resetParticles(): void {
