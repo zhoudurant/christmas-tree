@@ -1,0 +1,192 @@
+import '@fontsource/great-vibes/latin-400.css';
+import '@fontsource/cinzel/latin-600.css';
+import '@fontsource/cinzel/latin-700.css';
+import './styles/main.css';
+import { HolidaySoundEngine } from './audio/soundEngine';
+import { createInitialState, sanitizeSliderInput, stepSimulation } from './engine/physics';
+import type { TreePhase, TreeSimulationState } from './engine/types';
+import { ChristmasTree3DStage } from './scene3d/scene3d';
+import { TactileSliderControl } from './ui/sliderControl';
+
+interface PhaseCopy {
+  readonly badge: string;
+  readonly hint: string;
+}
+
+const PHASE_COPY: Record<TreePhase, PhaseCopy> = {
+  snow_covered: {
+    badge: '覆雪冬日',
+    hint: '左右来回滑动下方木柄，抖落树上的积雪',
+  },
+  shaking_snow: {
+    badge: '抖落积雪',
+    hint: '继续来回晃动，把厚雪一块块抖落下来',
+  },
+  charging_lights: {
+    badge: '暖灯蓄能',
+    hint: '雪落净了！继续左右搓动，逐层点亮 3D 圣诞树',
+  },
+  lit_complete: {
+    badge: '灯火满树',
+    hint: 'Happy Christmas ✨ 轻晃撒星尘 · 拖画面转视角',
+  },
+};
+
+function requireElement<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) {
+    throw new Error(`Missing required DOM element: #${id}`);
+  }
+  return el as T;
+}
+
+async function waitForDisplayFonts(timeoutMs = 1200): Promise<void> {
+  if (!('fonts' in document)) return;
+  await Promise.race([
+    Promise.all([
+      document.fonts.load('400 48px "Great Vibes"'),
+      document.fonts.load('600 48px "Cinzel"'),
+      document.fonts.load('700 48px "Cinzel"'),
+      document.fonts.ready,
+    ]).catch(() => undefined),
+    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+async function bootstrap(): Promise<void> {
+  const appShell = requireElement<HTMLElement>('appShell');
+  const webglStage = requireElement<HTMLElement>('webglStage');
+  const orbitHint = requireElement<HTMLElement>('orbitHint');
+  const sliderTrack = requireElement<HTMLElement>('sliderTrack');
+  const sliderKnob = requireElement<HTMLElement>('sliderKnob');
+  const phaseBadge = requireElement<HTMLElement>('phaseBadge');
+  const statusHint = requireElement<HTMLElement>('statusHint');
+  const snowMeterFill = requireElement<HTMLElement>('snowMeterFill');
+  const lightMeterFill = requireElement<HTMLElement>('lightMeterFill');
+  const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
+  const muteIcon = requireElement<HTMLElement>('muteIcon');
+  const muteLabel = requireElement<HTMLElement>('muteLabel');
+  const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
+
+  await waitForDisplayFonts();
+
+  let stage: ChristmasTree3DStage;
+  try {
+    stage = new ChristmasTree3DStage(webglStage, () => {
+      orbitHint.classList.add('is-hidden');
+    });
+  } catch (err) {
+    const fallback = document.createElement('div');
+    fallback.className = 'webgl-fallback';
+    fallback.textContent =
+      '当前浏览器未启用 WebGL 3D 硬件加速，暂时无法渲染 3D 圣诞树。请开启硬件加速或更换现代浏览器后重试。';
+    webglStage.appendChild(fallback);
+    console.error('WebGL initialization failed:', err);
+    return;
+  }
+
+  // Optional URL param (?angle=32) for deterministic side-angle inspection without altering normal UX
+  const urlParams = new URLSearchParams(window.location.search);
+  const angleParam = urlParams.get('angle');
+  if (angleParam !== null) {
+    const parsed = Number(angleParam);
+    if (Number.isFinite(parsed)) {
+      stage.setCameraOrbitDeg(parsed, 5, true);
+      orbitHint.classList.add('is-hidden');
+    }
+  }
+
+  const sound = new HolidaySoundEngine();
+  const slider = new TactileSliderControl(sliderTrack, sliderKnob, () => {
+    sound.unlock();
+  });
+
+  let state: TreeSimulationState = createInitialState();
+  let lastPhase: TreePhase | null = null;
+  let telemetryTick = 0;
+
+  const syncDomHud = (next: TreeSimulationState): void => {
+    const snowCleared = 1 - next.snowRemaining;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--night', next.skyNightProgress.toFixed(3));
+    rootStyle.setProperty('--light', next.lightCharge.toFixed(3));
+    rootStyle.setProperty('--snow-cleared', snowCleared.toFixed(3));
+    rootStyle.setProperty('--shake', next.shakeActivity.toFixed(3));
+
+    appShell.dataset.phase = next.phase;
+    appShell.dataset.night = next.skyNightProgress > 0.35 ? 'true' : 'false';
+
+    snowMeterFill.style.width = `${Math.round(snowCleared * 100)}%`;
+    lightMeterFill.style.width = `${Math.round(next.lightCharge * 100)}%`;
+
+    if (lastPhase !== next.phase) {
+      lastPhase = next.phase;
+      const copy = PHASE_COPY[next.phase];
+      phaseBadge.textContent = copy.badge;
+      statusHint.textContent = copy.hint;
+    }
+
+    // Periodically mirror lightweight read-only 3D render telemetry to DOM attributes
+    telemetryTick++;
+    if (telemetryTick % 15 === 1) {
+      const stats = stage.getRenderStats();
+      appShell.dataset.drawCalls = String(stats.drawCalls);
+      appShell.dataset.triangles = String(stats.triangles);
+      appShell.dataset.foliageInstances = String(stats.foliageInstances);
+      appShell.dataset.cameraAzimuth = String(stats.cameraAzimuthDeg);
+    }
+  };
+
+  muteBtn.addEventListener('click', () => {
+    const nextMuted = !sound.isMuted();
+    sound.setMuted(nextMuted);
+    muteBtn.setAttribute('aria-pressed', String(nextMuted));
+    muteIcon.textContent = nextMuted ? '🔇' : '🔊';
+    muteLabel.textContent = nextMuted ? '已静音' : '音效开';
+    if (!nextMuted) {
+      sound.unlock();
+    }
+  });
+
+  resetBtn.addEventListener('click', () => {
+    state = createInitialState();
+    lastPhase = null;
+    slider.reset();
+    stage.resetParticles();
+    syncDomHud(state);
+  });
+
+  window.addEventListener('resize', () => {
+    stage.resize();
+  });
+
+  // Initial sync & first render
+  stage.render(0, state);
+  syncDomHud(state);
+
+  let prevTimestamp = performance.now();
+  const frame = (now: number): void => {
+    const rawDt = Math.max(0, (now - prevTimestamp) / 1000);
+    prevTimestamp = now;
+
+    const clampedDt = Math.min(rawDt, 0.05);
+    const sample = slider.sample(clampedDt);
+    const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
+    const result = stepSimulation(state, input);
+    state = result.state;
+
+    if (result.events.length > 0) {
+      stage.ingestEvents(result.events);
+      sound.handleEvents(result.events);
+    }
+
+    stage.render(clampedDt, state);
+    syncDomHud(state);
+
+    window.requestAnimationFrame(frame);
+  };
+
+  window.requestAnimationFrame(frame);
+}
+
+void bootstrap();

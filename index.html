@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Happy Christmas 3D · 摇落冬雪，点亮圣诞树</title>
+    <meta
+      name="description"
+      content="左右晃动滑块抖落冬雪，继续搓动逐层点亮 3D 立体圣诞树与八音盒双熊。"
+    />
+  </head>
+  <body>
+    <main class="app-shell" id="appShell" data-phase="snow_covered" data-night="false">
+      <!-- Full-viewport Three.js WebGL2 3D Stage -->
+      <div
+        id="webglStage"
+        class="webgl-stage"
+        aria-label="杭州嘉里中心原型 3D 圣诞树与大熊八音盒场景，可左右轻拖旋转视角"
+      ></div>
+
+      <!-- Subtle top-left 3D orbit hint (fades out once user tries rotating) -->
+      <div class="orbit-hint" id="orbitHint" aria-hidden="true">
+        <span class="orbit-icon">↻</span>
+        <span>轻拖画面可旋转视角</span>
+      </div>
+
+      <!-- Top-right translucent utility buttons -->
+      <header class="top-controls" aria-label="场景控制">
+        <button
+          id="muteBtn"
+          class="pill-btn"
+          type="button"
+          aria-pressed="false"
+          title="开启或关闭音效"
+        >
+          <span class="pill-icon" id="muteIcon" aria-hidden="true">🔊</span>
+          <span class="pill-label" id="muteLabel">音效开</span>
+        </button>
+        <button
+          id="resetBtn"
+          class="pill-btn"
+          type="button"
+          title="重新覆上冬雪再玩一次"
+        >
+          <span class="pill-icon" aria-hidden="true">❄️</span>
+          <span class="pill-label">再覆一层雪</span>
+        </button>
+      </header>
+
+      <!-- Bottom Music-Box Tactile Slider Dock -->
+      <footer class="control-dock">
+        <div class="status-strip">
+          <span class="status-badge" id="phaseBadge">覆雪冬日</span>
+          <p class="status-hint" id="statusHint">左右来回滑动下方木柄，抖落树上的积雪</p>
+        </div>
+
+        <div class="slider-shell" id="sliderShell">
+          <div
+            class="slider-track"
+            id="sliderTrack"
+            role="slider"
+            tabindex="0"
+            aria-label="左右来回滑动摇晃圣诞树"
+            aria-valuemin="-100"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="slider-groove">
+              <div class="slider-energy-fill" id="sliderEnergyFill"></div>
+              <div class="slider-ticks" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <div class="slider-arrows" aria-hidden="true">
+              <span class="arrow-left">‹</span>
+              <span class="arrow-right">›</span>
+            </div>
+            <div class="slider-knob is-idle" id="sliderKnob">
+              <span class="knob-frost" aria-hidden="true"></span>
+              <span class="knob-core" aria-hidden="true"></span>
+              <span class="knob-star" aria-hidden="true">✦</span>
+            </div>
+          </div>
+          <div class="stage-meters" aria-hidden="true">
+            <div class="meter-item" id="snowMeterItem">
+              <span class="meter-label">积雪清理</span>
+              <span class="meter-bar"><i id="snowMeterFill"></i></span>
+            </div>
+            <div class="meter-item" id="lightMeterItem">
+              <span class="meter-label">暖灯蓄能</span>
+              <span class="meter-bar"><i id="lightMeterFill"></i></span>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

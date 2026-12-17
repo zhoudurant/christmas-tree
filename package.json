@@ -1,0 +1,27 @@
+{
+  "name": "kerry-christmas-tree",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "tune": "tsx scripts/tune-physics.ts",
+    "tune:3d": "tsx scripts/tune-3d.ts"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.3.1",
+    "@fontsource/great-vibes": "^5.3.1",
+    "three": "^0.187.0"
+  }
+}
