@@ -10,9 +10,19 @@ interface SnowClump3D {
   rot: THREE.Euler;
   rotVel: THREE.Vector3;
   baseScale: number;
+  wobblePhase: number;
   life: number;
   maxLife: number;
   landed: boolean;
+}
+
+interface PowderPuff3D {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  wobblePhase: number;
+  life: number;
+  maxLife: number;
 }
 
 interface Sparkle3D {
@@ -23,11 +33,79 @@ interface Sparkle3D {
   maxLife: number;
 }
 
-const MAX_CLUMPS = 280;
+const MAX_CLUMPS = 360;
+const MAX_POWDER = 340;
 const AMBIENT_SNOW_COUNT = 260;
 const SKY_STAR_COUNT = 220;
 const BOKEH_COUNT = 28;
 const MAX_SPARKLES = 130;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Mirrors `applyHolidaySway` in `glbShaders.ts` so shed snow clumps and powder mist detach
+ * flush from the exact bent/swaying branch surface rather than static rest coordinates.
+ */
+function applySwayToSamplePoint(
+  src: THREE.Vector3,
+  swayRad: number,
+  bearSwayRad: number,
+  landmarks: GlbTreeAssembly['landmarks'],
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const treeAxisX = landmarks.treeAxisX;
+  const treeAxisZ = landmarks.treeAxisZ;
+  const treeHeight = Math.max(0.001, landmarks.treeHeight);
+  const bearZoneX = treeAxisX + 1.65;
+
+  let px = src.x;
+  let py = src.y;
+  let pz = src.z;
+
+  const h = Math.max(0, Math.min(1, py / treeHeight));
+
+  const bearMask =
+    smoothstep(bearZoneX - 0.15, bearZoneX + 0.35, px) *
+    smoothstep(1.15, 1.55, py) *
+    (1 - smoothstep(2.55, 3.05, py));
+  if (bearMask > 0.001) {
+    const pivotX = bearZoneX + 1.15;
+    const pivotY = 1.32;
+    const bAng = -bearSwayRad * 0.72 * bearMask;
+    const cb = Math.cos(bAng);
+    const sb = Math.sin(bAng);
+    const rx = px - pivotX;
+    const ry = py - pivotY;
+    px = pivotX + rx * cb - ry * sb;
+    py = pivotY + rx * sb + ry * cb;
+  }
+
+  const treeMask =
+    1 -
+    smoothstep(bearZoneX - 0.25, bearZoneX + 0.35, px) *
+      (1 - smoothstep(2.45, 3.05, py));
+  const bend = Math.pow(h, 1.55) * treeMask;
+  const angleZ = -swayRad * bend * 0.92;
+  const cz = Math.cos(angleZ);
+  const sz = Math.sin(angleZ);
+  const relX = px - treeAxisX;
+  const relY = py;
+  px = treeAxisX + relX * cz - relY * sz;
+  py = relX * sz + relY * cz;
+
+  const angleY = swayRad * bend * 0.18;
+  const cy = Math.cos(angleY);
+  const sy = Math.sin(angleY);
+  const rxz = px - treeAxisX;
+  const rzz = pz - treeAxisZ;
+  px = treeAxisX + rxz * cy - rzz * sy;
+  pz = treeAxisZ + rxz * sy + rzz * cy;
+
+  return out.set(px, py, pz);
+}
 
 export class ParticleSystem3D {
   public readonly group = new THREE.Group();
@@ -36,6 +114,13 @@ export class ParticleSystem3D {
   private readonly clumpsMesh: THREE.InstancedMesh;
   private readonly clumps: SnowClump3D[] = [];
   private nextClumpCursor = 0;
+
+  private readonly powderGeo: THREE.BufferGeometry;
+  private readonly powderMat: THREE.PointsMaterial;
+  private readonly powderPositions: Float32Array;
+  private readonly powderPuffs: PowderPuff3D[] = [];
+  private nextPowderCursor = 0;
+  private continuousShedCarry = 0;
 
   private readonly ambientGeo: THREE.BufferGeometry;
   private readonly ambientMat: THREE.PointsMaterial;
@@ -53,6 +138,9 @@ export class ParticleSystem3D {
   private nextSparkleCursor = 0;
 
   private readonly dummy = new THREE.Object3D();
+  private readonly tmpSwayPt = new THREE.Vector3();
+  private readonly tmpOrigin = new THREE.Vector3();
+  private readonly activePatchIds: SnowPatchId[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
@@ -60,7 +148,7 @@ export class ParticleSystem3D {
     this.spriteTex = createSoftParticleSprite();
 
     // 1. 3D Physics-Driven Shaken Snow Clumps (InstancedMesh of organic snow chunks)
-    const clumpGeo = new THREE.IcosahedronGeometry(0.068, 1);
+    const clumpGeo = new THREE.IcosahedronGeometry(0.058, 1);
     const clumpMat = new THREE.MeshStandardMaterial({
       color: '#f4f9ff',
       roughness: 0.62,
@@ -79,6 +167,7 @@ export class ParticleSystem3D {
         rot: new THREE.Euler(),
         rotVel: new THREE.Vector3(),
         baseScale: 1,
+        wobblePhase: Math.random() * Math.PI * 2,
         life: 0,
         maxLife: 1,
         landed: false,
@@ -90,6 +179,34 @@ export class ParticleSystem3D {
     }
     this.clumpsMesh.instanceMatrix.needsUpdate = true;
     this.group.add(this.clumpsMesh);
+
+    // 1b. Continuous Soft Shaken Snow Powder / Flurry Mist (bridges surface snow melt & falling clumps)
+    this.powderPositions = new Float32Array(MAX_POWDER * 3);
+    for (let i = 0; i < MAX_POWDER; i++) {
+      this.powderPuffs.push({
+        active: false,
+        pos: new THREE.Vector3(0, -50, 0),
+        vel: new THREE.Vector3(),
+        wobblePhase: Math.random() * Math.PI * 2,
+        life: 0,
+        maxLife: 1,
+      });
+      this.powderPositions[i * 3 + 1] = -50;
+    }
+    this.powderGeo = new THREE.BufferGeometry();
+    this.powderGeo.setAttribute('position', new THREE.BufferAttribute(this.powderPositions, 3));
+    this.powderMat = new THREE.PointsMaterial({
+      color: '#f6fbff',
+      map: this.spriteTex,
+      size: 0.29,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.geometries.push(this.powderGeo);
+    this.materials.push(this.powderMat);
+    this.group.add(new THREE.Points(this.powderGeo, this.powderMat));
 
     // 2. 3D Ambient Winter Snowfall spanning foreground & background depth
     this.ambientPositions = new Float32Array(AMBIENT_SNOW_COUNT * 3);
@@ -107,9 +224,9 @@ export class ParticleSystem3D {
     this.ambientMat = new THREE.PointsMaterial({
       color: '#f4f9ff',
       map: this.spriteTex,
-      size: 0.14,
+      size: 0.26,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.84,
       depthWrite: false,
       sizeAttenuation: true,
     });
@@ -201,6 +318,7 @@ export class ParticleSystem3D {
   }
 
   public reset(): void {
+    this.continuousShedCarry = 0;
     for (let i = 0; i < MAX_CLUMPS; i++) {
       const c = this.clumps[i];
       if (!c) continue;
@@ -212,39 +330,68 @@ export class ParticleSystem3D {
     }
     this.clumpsMesh.instanceMatrix.needsUpdate = true;
 
+    for (let i = 0; i < MAX_POWDER; i++) {
+      const p = this.powderPuffs[i];
+      if (!p) continue;
+      p.active = false;
+      this.powderPositions[i * 3 + 1] = -50;
+    }
+    (this.powderGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
     for (let i = 0; i < MAX_SPARKLES; i++) {
       const s = this.sparkles[i];
       if (!s) continue;
       s.active = false;
       this.sparklePositions[i * 3 + 1] = -50;
     }
-    const attr = this.sparkleGeo.attributes.position as THREE.BufferAttribute;
-    attr.needsUpdate = true;
+    (this.sparkleGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   public ingestEvents(
     events: readonly SimulationEvent[],
     assembly: GlbTreeAssembly,
+    state: TreeSimulationState,
   ): void {
     const { snowSurfaceSamples, landmarks } = assembly;
+    const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
+    const bearSwayRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
 
     for (const ev of events) {
       if (ev.kind === 'snow_burst') {
         const samples = snowSurfaceSamples.get(ev.patchId);
+        const lateralSpeedX = ev.lateralVelocity * 0.012;
         if (samples && samples.length > 0) {
-          this.spawnClumpsFromSurfaceSamples(samples, ev.intensity, ev.lateralVelocity * 0.015);
+          this.spawnClumpsFromSurfaceSamples(
+            samples,
+            ev.intensity,
+            lateralSpeedX,
+            swayRad,
+            bearSwayRad,
+            landmarks,
+          );
+          this.spawnPowderFromSurfaceSamples(
+            samples,
+            Math.max(2, Math.round(2 + ev.intensity * 5)),
+            lateralSpeedX,
+            swayRad,
+            bearSwayRad,
+            landmarks,
+          );
         } else {
-          this.spawnClumpsFromFallback(ev.patchId, landmarks, ev.intensity, ev.lateralVelocity * 0.015);
+          this.spawnClumpsFromFallback(
+            ev.patchId,
+            landmarks,
+            ev.intensity,
+            lateralSpeedX,
+            swayRad,
+            bearSwayRad,
+          );
         }
       } else if (ev.kind === 'snow_cleared') {
         this.spawnSparklesAt(landmarks.signCenter, 1.9, 24, 0);
       } else if (ev.kind === 'circuit_garland') {
-        this.spawnSparklesAt(
-          new THREE.Vector3(landmarks.treeAxisX, landmarks.treeHeight * 0.62, landmarks.treeAxisZ + 0.5),
-          1.7,
-          20,
-          0,
-        );
+        this.tmpOrigin.set(landmarks.treeAxisX, landmarks.treeHeight * 0.62, landmarks.treeAxisZ + 0.5);
+        this.spawnSparklesAt(this.tmpOrigin, 1.7, 20, 0);
       } else if (ev.kind === 'circuit_marquee') {
         this.spawnSparklesAt(landmarks.signCenter, 1.6, 22, 0);
       } else if (ev.kind === 'circuit_pavilion') {
@@ -256,8 +403,9 @@ export class ParticleSystem3D {
         this.spawnSparklesAt(landmarks.signCenter, 2.0, 24, 0);
         this.spawnSparklesAt(landmarks.bearCenter, 1.1, 14, 0);
       } else if (ev.kind === 'sparkle_burst') {
+        this.tmpOrigin.set(landmarks.treeAxisX, landmarks.treeHeight * 0.58, landmarks.treeAxisZ + 0.4);
         this.spawnSparklesAt(
-          new THREE.Vector3(landmarks.treeAxisX, landmarks.treeHeight * 0.58, landmarks.treeAxisZ + 0.4),
+          this.tmpOrigin,
           2.1,
           Math.round(8 + ev.intensity * 12),
           ev.lateralVelocity * 0.01,
@@ -266,21 +414,77 @@ export class ParticleSystem3D {
     }
   }
 
-  public update(dt: number, state: TreeSimulationState, treeAxisX = -0.88): void {
+  public update(
+    dt: number,
+    state: TreeSimulationState,
+    assembly: GlbTreeAssembly | null,
+    snowfallBoost = 0,
+  ): void {
     const t = state.elapsedTime;
+    const treeAxisX = assembly?.landmarks.treeAxisX ?? -0.88;
 
-    // 1. Night stars & bokeh visibility
-    const starVis = Math.max(0, Math.min(1, (state.skyNightProgress - 0.14) / 0.66));
+    // 0. Continuous snow cascade stream whenever the tree is actively flexing while snow remains
+    if (assembly && state.snowRemaining > 0.015) {
+      const motionDrive = Math.min(
+        1,
+        state.shakeActivity * 0.85 + Math.abs(state.swayVelocity) * 0.014,
+      );
+      if (motionDrive > 0.09) {
+        const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
+        const bearSwayRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
+        const lateralSpeedX = THREE.MathUtils.clamp(state.swayVelocity * 0.032, -2.4, 2.4);
+
+        this.continuousShedCarry += dt * motionDrive * (28 + state.snowRemaining * 42);
+        const emitCount = Math.min(8, Math.floor(this.continuousShedCarry));
+        if (emitCount > 0) {
+          this.continuousShedCarry -= emitCount;
+          // Pick patches that currently still hold snow without per-frame array allocation
+          this.activePatchIds.length = 0;
+          for (let pIdx = 0; pIdx < state.snowPatches.length; pIdx++) {
+            const pItem = state.snowPatches[pIdx];
+            if (pItem && pItem.cover > 0.08) this.activePatchIds.push(pItem.id);
+          }
+          for (let k = 0; k < emitCount; k++) {
+            const patchId = this.activePatchIds[Math.floor(Math.random() * this.activePatchIds.length)];
+            if (!patchId) break;
+            const samples = assembly.snowSurfaceSamples.get(patchId);
+            if (!samples || samples.length === 0) continue;
+            this.spawnPowderFromSurfaceSamples(
+              samples,
+              1,
+              lateralSpeedX,
+              swayRad,
+              bearSwayRad,
+              assembly.landmarks,
+            );
+            if (Math.random() < 0.42) {
+              this.spawnClumpsFromSurfaceSamples(
+                samples,
+                0.22 * motionDrive,
+                lateralSpeedX,
+                swayRad,
+                bearSwayRad,
+                assembly.landmarks,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 1. Night stars & bokeh visibility (softly visible in initial deep-blue winter night)
+    const starVis = 0.32 + 0.68 * Math.max(0, Math.min(1, state.skyNightProgress / 0.8));
     this.skyStarsMat.opacity = starVis * (0.76 + 0.16 * Math.sin(t * 2.1));
     this.bokehMat.opacity = state.lightCharge * (0.28 + 0.06 * Math.sin(t * 1.4));
 
-    // 2. Ambient 3D snowfall
-    this.ambientMat.opacity = 0.42 + state.snowRemaining * 0.36;
+    // 2. Ambient 3D snowfall (larger dreamy snowflakes, gently brisker flurry while re-snowing)
+    this.ambientMat.opacity = Math.min(0.95, 0.48 + state.snowRemaining * 0.34 + snowfallBoost * 0.22);
+    const speedMult = 1 + snowfallBoost * 0.85;
     const windX = state.swayVelocity * 0.018;
     for (let i = 0; i < AMBIENT_SNOW_COUNT; i++) {
       const phase = (this.ambientPhases[i] ?? 0) + dt * 1.35;
       this.ambientPhases[i] = phase;
-      const speed = this.ambientSpeeds[i] ?? 0.8;
+      const speed = (this.ambientSpeeds[i] ?? 0.8) * speedMult;
 
       let x = (this.ambientPositions[i * 3] ?? 0) + (Math.sin(phase) * 0.32 + windX) * dt;
       let y = (this.ambientPositions[i * 3 + 1] ?? 0) - speed * dt;
@@ -300,7 +504,7 @@ export class ParticleSystem3D {
     }
     (this.ambientGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    // 3. Physics-driven 3D shaken snow clumps
+    // 3. Physics-driven 3D shaken snow clumps (fluid detachment, air flutter & soft landing)
     let clumpsDirty = false;
     for (let i = 0; i < MAX_CLUMPS; i++) {
       const c = this.clumps[i];
@@ -317,10 +521,14 @@ export class ParticleSystem3D {
       }
 
       if (!c.landed) {
-        c.vel.y -= 7.8 * dt;
-        c.vel.x *= Math.max(0, 1 - 1.1 * dt);
-        c.vel.z *= Math.max(0, 1 - 1.1 * dt);
-        c.pos.addScaledVector(c.vel, dt);
+        c.wobblePhase += dt * 5.2;
+        c.vel.y = Math.max(-4.6, c.vel.y - 5.4 * dt);
+        const drag = Math.max(0, 1 - 1.55 * dt);
+        c.vel.x *= drag;
+        c.vel.z *= drag;
+        c.pos.x += (c.vel.x + Math.sin(c.wobblePhase) * 0.24) * dt;
+        c.pos.y += c.vel.y * dt;
+        c.pos.z += (c.vel.z + Math.cos(c.wobblePhase * 0.85) * 0.18) * dt;
         c.rot.x += c.rotVel.x * dt;
         c.rot.y += c.rotVel.y * dt;
         c.rot.z += c.rotVel.z * dt;
@@ -331,7 +539,7 @@ export class ParticleSystem3D {
           c.pos.y = 0.03;
           c.vel.set(0, 0, 0);
           c.landed = true;
-          c.life = Math.max(c.life, c.maxLife - 0.85);
+          c.life = Math.max(c.life, c.maxLife - 0.95);
         } else if (c.pos.y < -1.8) {
           c.active = false;
           this.dummy.position.set(0, -50, 0);
@@ -342,12 +550,12 @@ export class ParticleSystem3D {
         }
       }
 
-      const fade = Math.max(0, 1 - Math.max(0, (c.life - c.maxLife * 0.62) / (c.maxLife * 0.38)));
+      const fade = Math.max(0, 1 - Math.max(0, (c.life - c.maxLife * 0.65) / (c.maxLife * 0.35)));
       const s = Math.max(0.001, c.baseScale * fade);
       this.dummy.position.copy(c.pos);
       this.dummy.rotation.copy(c.rot);
       if (c.landed) {
-        this.dummy.scale.set(s * 1.45, s * 0.42, s * 1.45);
+        this.dummy.scale.set(s * 1.48, s * 0.38, s * 1.48);
       } else {
         this.dummy.scale.setScalar(s);
       }
@@ -358,14 +566,42 @@ export class ParticleSystem3D {
       this.clumpsMesh.instanceMatrix.needsUpdate = true;
     }
 
+    // 3b. Soft drifting snow-powder mist particles
+    let powderDirty = false;
+    for (let i = 0; i < MAX_POWDER; i++) {
+      const p = this.powderPuffs[i];
+      if (!p || !p.active) continue;
+      powderDirty = true;
+      p.life += dt;
+      if (p.life >= p.maxLife || p.pos.y < -0.4) {
+        p.active = false;
+        this.powderPositions[i * 3 + 1] = -50;
+        continue;
+      }
+      p.wobblePhase += dt * 4.1;
+      p.vel.y = Math.max(-2.1, p.vel.y - 2.35 * dt);
+      const drag = Math.max(0, 1 - 2.1 * dt);
+      p.vel.x *= drag;
+      p.vel.z *= drag;
+      p.pos.x += (p.vel.x + Math.sin(p.wobblePhase) * 0.34) * dt;
+      p.pos.y += p.vel.y * dt;
+      p.pos.z += (p.vel.z + Math.cos(p.wobblePhase * 0.9) * 0.24) * dt;
+      this.powderPositions[i * 3] = p.pos.x;
+      this.powderPositions[i * 3 + 1] = p.pos.y;
+      this.powderPositions[i * 3 + 2] = p.pos.z;
+    }
+    if (powderDirty) {
+      (this.powderGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
     // 4. Celebratory golden stardust drifting up around the illuminated tree
     if (state.phase === 'lit_complete' && Math.random() < dt * 11) {
-      this.spawnSparklesAt(
-        new THREE.Vector3(treeAxisX + (Math.random() - 0.5) * 3.4, 1.4 + Math.random() * 6.4, (Math.random() - 0.5) * 2.6),
-        0.5,
-        1,
-        0,
+      this.tmpOrigin.set(
+        treeAxisX + (Math.random() - 0.5) * 3.4,
+        1.4 + Math.random() * 6.4,
+        (Math.random() - 0.5) * 2.6,
       );
+      this.spawnSparklesAt(this.tmpOrigin, 0.5, 1, 0);
     }
 
     let sparklesDirty = false;
@@ -401,32 +637,78 @@ export class ParticleSystem3D {
     samples: readonly THREE.Vector3[],
     intensity: number,
     lateralSpeedX: number,
+    swayRad: number,
+    bearSwayRad: number,
+    landmarks: GlbTreeAssembly['landmarks'],
   ): void {
-    const count = Math.max(2, Math.round(3 + intensity * 6));
+    const count = Math.max(1, Math.round(1.5 + intensity * 4.5));
     for (let i = 0; i < count; i++) {
       const c = this.clumps[this.nextClumpCursor];
       this.nextClumpCursor = (this.nextClumpCursor + 1) % MAX_CLUMPS;
       const pt = samples[Math.floor(Math.random() * samples.length)];
       if (!c || !pt) continue;
 
+      const swayed = applySwayToSamplePoint(pt, swayRad, bearSwayRad, landmarks, this.tmpSwayPt);
+      const outX = swayed.x - landmarks.treeAxisX;
+      const outZ = swayed.z - landmarks.treeAxisZ;
+      const outLen = Math.hypot(outX, outZ) || 1;
+
       c.active = true;
       c.landed = false;
       c.life = 0;
-      c.maxLife = 1.65 + Math.random() * 1.15;
-      c.baseScale = 0.42 + Math.random() * 0.9;
+      c.maxLife = 1.9 + Math.random() * 1.25;
+      c.baseScale = 0.36 + Math.random() * 0.78;
+      c.wobblePhase = Math.random() * Math.PI * 2;
 
       c.pos.set(
-        pt.x + (Math.random() - 0.5) * 0.16,
-        pt.y + 0.04 + Math.random() * 0.08,
-        pt.z + (Math.random() - 0.5) * 0.16,
+        swayed.x + (outX / outLen) * 0.05 + (Math.random() - 0.5) * 0.1,
+        swayed.y + 0.02 + Math.random() * 0.05,
+        swayed.z + (outZ / outLen) * 0.05 + (Math.random() - 0.5) * 0.1,
       );
       c.vel.set(
-        lateralSpeedX * (0.65 + Math.random() * 0.7) + (Math.random() - 0.5) * 1.7,
-        0.5 + Math.random() * 1.2,
-        0.3 + Math.random() * 1.35,
+        lateralSpeedX * (0.55 + Math.random() * 0.55) + (outX / outLen) * (0.28 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.65,
+        -0.18 + Math.random() * 0.52,
+        (outZ / outLen) * (0.28 + Math.random() * 0.55) + 0.18 + Math.random() * 0.45,
       );
       c.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      c.rotVel.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+      c.rotVel.set((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 5, (Math.random() - 0.5) * 5);
+    }
+  }
+
+  private spawnPowderFromSurfaceSamples(
+    samples: readonly THREE.Vector3[],
+    count: number,
+    lateralSpeedX: number,
+    swayRad: number,
+    bearSwayRad: number,
+    landmarks: GlbTreeAssembly['landmarks'],
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const p = this.powderPuffs[this.nextPowderCursor];
+      this.nextPowderCursor = (this.nextPowderCursor + 1) % MAX_POWDER;
+      const pt = samples[Math.floor(Math.random() * samples.length)];
+      if (!p || !pt) continue;
+
+      const swayed = applySwayToSamplePoint(pt, swayRad, bearSwayRad, landmarks, this.tmpSwayPt);
+      const outX = swayed.x - landmarks.treeAxisX;
+      const outZ = swayed.z - landmarks.treeAxisZ;
+      const outLen = Math.hypot(outX, outZ) || 1;
+
+      p.active = true;
+      p.life = 0;
+      p.maxLife = 1.4 + Math.random() * 1.1;
+      p.wobblePhase = Math.random() * Math.PI * 2;
+
+      p.pos.set(
+        swayed.x + (outX / outLen) * 0.08 + (Math.random() - 0.5) * 0.18,
+        swayed.y + 0.02 + Math.random() * 0.08,
+        swayed.z + (outZ / outLen) * 0.08 + (Math.random() - 0.5) * 0.18,
+      );
+      p.vel.set(
+        lateralSpeedX * (0.45 + Math.random() * 0.5) + (outX / outLen) * (0.35 + Math.random() * 0.55),
+        -0.12 + Math.random() * 0.32,
+        (outZ / outLen) * (0.35 + Math.random() * 0.55) + 0.12 + Math.random() * 0.35,
+      );
     }
   }
 
@@ -435,6 +717,8 @@ export class ParticleSystem3D {
     landmarks: GlbTreeAssembly['landmarks'],
     intensity: number,
     lateralSpeedX: number,
+    swayRad: number,
+    bearSwayRad: number,
   ): void {
     const fallbackOrigin =
       patchId === 'bear_hat_box'
@@ -442,7 +726,14 @@ export class ParticleSystem3D {
         : patchId === 'star_cap'
           ? landmarks.starCenter
           : landmarks.signCenter;
-    this.spawnClumpsFromSurfaceSamples([fallbackOrigin], intensity, lateralSpeedX);
+    this.spawnClumpsFromSurfaceSamples(
+      [fallbackOrigin],
+      intensity,
+      lateralSpeedX,
+      swayRad,
+      bearSwayRad,
+      landmarks,
+    );
   }
 
   private spawnSparklesAt(

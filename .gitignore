@@ -1,5 +1,6 @@
 node_modules/
 dist/
 raw-assets/
+.cloudflare/
 .DS_Store
 *.log

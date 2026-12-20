@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -12,6 +11,7 @@ import {
 } from './glbTreeLoader';
 import { createHolidayMaterialPalette } from './materials';
 import { ParticleSystem3D } from './particles3d';
+import { createSnowCrystal3D, type SnowCrystal3D } from './snowflakeCrystal';
 
 export interface Render3DStats {
   readonly modelReady: boolean;
@@ -26,6 +26,9 @@ export interface Render3DStats {
 const MAX_ORBIT_AZIMUTH = THREE.MathUtils.degToRad(45);
 const MIN_ORBIT_ELEVATION = THREE.MathUtils.degToRad(-4);
 const MAX_ORBIT_ELEVATION = THREE.MathUtils.degToRad(14);
+const MIN_ZOOM_SCALE = 0.36;
+const MAX_ZOOM_SCALE = 1.35;
+const ZOOM_PAN_THRESHOLD = 0.94;
 
 const BLOOM_THRESHOLD = 1.28;
 const BLOOM_STRENGTH_MAX = 0.28;
@@ -49,15 +52,17 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float h = clamp(vWorldDir.y * 0.5 + 0.5, 0.0, 1.0);
 
     // LINEAR RGB values (OutputPass applies ACESFilmic + Linear->sRGB encoding)
-    vec3 dayBottom = vec3(0.46, 0.54, 0.64);
-    vec3 dayMid    = vec3(0.58, 0.66, 0.75);
-    vec3 dayTop    = vec3(0.34, 0.44, 0.58);
+    // Initial snow-covered deep blue winter night
+    vec3 dayBottom = vec3(0.016, 0.036, 0.088);
+    vec3 dayMid    = vec3(0.022, 0.050, 0.118);
+    vec3 dayTop    = vec3(0.008, 0.020, 0.058);
     vec3 daySky = mix(dayBottom, dayMid, smoothstep(0.32, 0.58, h));
     daySky = mix(daySky, dayTop, smoothstep(0.58, 0.92, h));
 
-    vec3 duskBottom = vec3(0.06, 0.11, 0.21);
-    vec3 duskMid    = vec3(0.11, 0.19, 0.34);
-    vec3 duskTop    = vec3(0.03, 0.06, 0.15);
+    // Transitional deeper winter night as snow clears
+    vec3 duskBottom = vec3(0.008, 0.020, 0.055);
+    vec3 duskMid    = vec3(0.012, 0.030, 0.078);
+    vec3 duskTop    = vec3(0.004, 0.011, 0.036);
     vec3 duskSky = mix(duskBottom, duskMid, smoothstep(0.30, 0.56, h));
     duskSky = mix(duskSky, duskTop, smoothstep(0.56, 0.90, h));
 
@@ -85,10 +90,22 @@ export class ChristmasTree3DStage {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
-  private readonly envTarget: THREE.WebGLRenderTarget;
+  private envTarget: THREE.WebGLRenderTarget;
 
   private readonly palette = createHolidayMaterialPalette();
   private readonly particles = new ParticleSystem3D();
+  private readonly snowCrystal: SnowCrystal3D = createSnowCrystal3D();
+  private snowCrystalState = {
+    active: false,
+    approach: 0,
+    fadeOpacity: 0,
+    elapsedSec: 0,
+  };
+  private readonly camForward = new THREE.Vector3();
+  private readonly camRight = new THREE.Vector3();
+  private readonly camUp = new THREE.Vector3();
+  private readonly crystalLocalQuat = new THREE.Quaternion();
+  private readonly crystalLocalEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private assembly: GlbTreeAssembly | null = null;
 
   private readonly skyUniforms = {
@@ -102,20 +119,33 @@ export class ChristmasTree3DStage {
   private readonly keyDirLight: THREE.DirectionalLight;
   private readonly rimDirLight: THREE.DirectionalLight;
 
-  private readonly daySkyColor = new THREE.Color('#eef5ff');
+  private readonly daySkyColor = new THREE.Color('#8bb4ea');
   private readonly nightSkyColor = new THREE.Color('#273d6e');
-  private readonly dayGroundColor = new THREE.Color('#98abc0');
+  private readonly dayGroundColor = new THREE.Color('#3b4e6b');
   private readonly nightGroundColor = new THREE.Color('#191722');
-  private readonly dayKeyColor = new THREE.Color('#fffaf2');
+  private readonly dayKeyColor = new THREE.Color('#d8e8ff');
   private readonly nightKeyColor = new THREE.Color('#7aa2e8');
 
-  // Interactive ±45° smooth orbit with gentle spring return
+  // Interactive ±45° smooth orbit + wheel/pinch zoom + free screen-space pan
   private targetAzimuth = 0;
   private currentAzimuth = 0;
   private targetElevation = THREE.MathUtils.degToRad(3.5);
   private currentElevation = THREE.MathUtils.degToRad(3.5);
+  private targetZoomScale = 1;
+  private currentZoomScale = 1;
+  private readonly targetPan = new THREE.Vector3(0, 0, 0);
+  private readonly currentPan = new THREE.Vector3(0, 0, 0);
+  private readonly zeroVec = new THREE.Vector3(0, 0, 0);
+  private readonly effectiveTarget = new THREE.Vector3();
+  private readonly panRightVec = new THREE.Vector3();
   private orbitDragging = false;
+  private dragMode: 'orbit' | 'pan' = 'orbit';
   private orbitPointerId: number | null = null;
+  private readonly activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDistance: number | null = null;
+  private lastPinchMidX: number | null = null;
+  private lastPinchMidY: number | null = null;
+  private lastTapTimeMs = 0;
   private lastOrbitX = 0;
   private lastOrbitY = 0;
   private idleSinceOrbitSec = 0;
@@ -134,14 +164,31 @@ export class ChristmasTree3DStage {
   private lastSceneTriangles = 0;
 
   private readonly isMobile: boolean;
+  private readonly isMobileDevice: boolean;
+  private readonly onContextStatusChange: ((lost: boolean) => void) | undefined;
+  private contextLost = false;
+  private shadowNeedsInitialRender = true;
+  private shadowUpdateCooldownSec = 0;
+  private lastShadowSwayDeg = 0;
+  private lastShadowBearSwayDeg = 0;
+  private displaySnowCover = 1;
 
-  constructor(container: HTMLElement, onOrbitUsed: () => void, isMobile = false) {
+  constructor(
+    container: HTMLElement,
+    onOrbitUsed: () => void,
+    isMobile = false,
+    onContextStatusChange?: (lost: boolean) => void,
+  ) {
     this.container = container;
     this.onOrbitUsed = onOrbitUsed;
     this.isMobile = isMobile;
+    this.isMobileDevice =
+      isMobile || window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
+    this.onContextStatusChange = onContextStatusChange;
 
+    // Main canvas antialias is redundant when EffectComposer renders to its own MSAA target
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
+      antialias: false,
       powerPreference: 'high-performance',
       alpha: false,
     });
@@ -149,19 +196,17 @@ export class ChristmasTree3DStage {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'webgl-stage-canvas';
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.envTarget = this.buildEnvironmentTarget();
     this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.68;
-    roomEnv.dispose();
-    pmrem.dispose();
+    this.scene.environmentIntensity = 0.42;
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.2, 90);
 
@@ -175,10 +220,10 @@ export class ChristmasTree3DStage {
     });
     this.scene.add(new THREE.Mesh(this.skyGeo, this.skyMat));
 
-    this.hemiLight = new THREE.HemisphereLight('#eef5ff', '#98abc0', 1.28);
+    this.hemiLight = new THREE.HemisphereLight('#8bb4ea', '#3b4e6b', 0.88);
     this.scene.add(this.hemiLight);
 
-    this.keyDirLight = new THREE.DirectionalLight('#fffaf2', 1.65);
+    this.keyDirLight = new THREE.DirectionalLight('#d8e8ff', 1.12);
     this.keyDirLight.position.set(6.5, 12.5, 8.5);
     this.keyDirLight.castShadow = true;
     const shadowSize = isMobile ? 512 : 1024;
@@ -199,12 +244,13 @@ export class ChristmasTree3DStage {
     this.scene.add(this.rimDirLight);
 
     this.scene.add(this.particles.group);
+    this.scene.add(this.snowCrystal.group);
 
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
     const rt = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: isMobile ? 0 : 4,
+      samples: isMobile ? 0 : this.isMobileDevice ? 2 : 4,
     });
     this.composer = new EffectComposer(this.renderer, rt);
     const renderPass = new RenderPass(this.scene, this.camera);
@@ -225,20 +271,94 @@ export class ChristmasTree3DStage {
     this.composer.addPass(new OutputPass());
 
     this.bindOrbitControls();
+    this.bindContextEvents();
     this.resize();
+  }
+
+  private buildEnvironmentTarget(): THREE.WebGLRenderTarget {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color('#091020');
+
+    const panelGeo = new THREE.PlaneGeometry(1, 1);
+    const panelMats: THREE.MeshBasicMaterial[] = [];
+    const addLightPanel = (
+      color: string,
+      intensity: number,
+      pos: [number, number, number],
+      scale: [number, number],
+    ): void => {
+      const c = new THREE.Color(color).multiplyScalar(intensity);
+      const mat = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+      panelMats.push(mat);
+      const mesh = new THREE.Mesh(panelGeo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.scale.set(scale[0], scale[1], 1);
+      mesh.lookAt(0, 0, 0);
+      envScene.add(mesh);
+    };
+
+    // Commercial product-photography holiday lightbox: cool winter sky top + warm champagne key/rim reflections
+    addLightPanel('#9ec4ff', 2.2, [0, 8, 0], [12, 12]);
+    addLightPanel('#ffe1a8', 3.4, [6.5, 4.2, 6.2], [5.5, 7.5]);
+    addLightPanel('#ffd084', 2.4, [-6.8, 3.2, 5.2], [4.8, 6.4]);
+    addLightPanel('#82b4ff', 2.2, [-6.5, 4.8, -6.5], [7.5, 6.5]);
+    addLightPanel('#ffb868', 1.9, [5.5, 2.0, -6.0], [5.5, 5.0]);
+    addLightPanel('#141a2b', 0.8, [0, -7, 0], [14, 14]);
+
+    const target = pmrem.fromScene(envScene, 0.035);
+    panelGeo.dispose();
+    for (const m of panelMats) m.dispose();
+    pmrem.dispose();
+    return target;
+  }
+
+  private bindContextEvents(): void {
+    const dom = this.renderer.domElement;
+    dom.addEventListener('webglcontextlost', (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.onContextStatusChange?.(true);
+    });
+    dom.addEventListener('webglcontextrestored', () => {
+      this.envTarget.dispose();
+      this.envTarget = this.buildEnvironmentTarget();
+      this.scene.environment = this.envTarget.texture;
+      this.contextLost = false;
+      this.shadowNeedsInitialRender = true;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.resize();
+      this.onContextStatusChange?.(false);
+    });
   }
 
   public async loadModel(
     assets: GlbSceneAssetUrls,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
-    const loaded = await loadGlbChristmasTreeAssembly(assets, this.palette, onProgress);
+    const loaded = await loadGlbChristmasTreeAssembly(
+      assets,
+      this.renderer,
+      this.palette,
+      onProgress,
+    );
     if (this.assembly) {
       this.scene.remove(this.assembly.root);
       this.assembly.dispose();
     }
     this.assembly = loaded;
     this.scene.add(loaded.root);
+    this.shadowNeedsInitialRender = true;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    // Pre-compile all WebGL shader programs during the loading screen to eliminate first-interaction hitches
+    const prevCrystalVis = this.snowCrystal.group.visible;
+    const prevStarVis = loaded.starHaloGroup.visible;
+    this.snowCrystal.group.visible = true;
+    loaded.starHaloGroup.visible = true;
+    this.renderer.compile(this.scene, this.camera);
+    this.snowCrystal.group.visible = prevCrystalVis;
+    loaded.starHaloGroup.visible = prevStarVis;
   }
 
   public resize(): void {
@@ -262,7 +382,7 @@ export class ChristmasTree3DStage {
 
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
-    const bloomScale = this.isMobile ? 0.5 : 1;
+    const bloomScale = this.isMobile || this.isMobileDevice ? 0.5 : 1;
     this.bloomPass.resolution.set(
       Math.max(1, Math.round(width * bloomScale)),
       Math.max(1, Math.round(height * bloomScale)),
@@ -273,9 +393,24 @@ export class ChristmasTree3DStage {
     this.particles.reset();
   }
 
-  public ingestEvents(events: readonly SimulationEvent[]): void {
+  public setSnowCrystalTransition(
+    active: boolean,
+    approach: number,
+    fadeOpacity: number,
+    elapsedSec: number,
+  ): void {
+    this.snowCrystalState.active = active;
+    this.snowCrystalState.approach = approach;
+    this.snowCrystalState.fadeOpacity = fadeOpacity;
+    this.snowCrystalState.elapsedSec = elapsedSec;
+    if (!active) {
+      this.snowCrystal.group.visible = false;
+    }
+  }
+
+  public ingestEvents(events: readonly SimulationEvent[], state: TreeSimulationState): void {
     if (events.length === 0 || !this.assembly) return;
-    this.particles.ingestEvents(events, this.assembly);
+    this.particles.ingestEvents(events, this.assembly, state);
   }
 
   public setCameraOrbitDeg(azimuthDeg: number, elevationDeg = 4, lock = false): void {
@@ -326,7 +461,8 @@ export class ChristmasTree3DStage {
     };
   }
 
-  public render(dt: number, state: TreeSimulationState): void {
+  public render(dt: number, state: TreeSimulationState, snowfallBoost = 0): void {
+    if (this.contextLost) return;
     const t = state.elapsedTime;
     const night = state.skyNightProgress;
     const { garland, marquee, pavilion, star } = state.lights;
@@ -336,10 +472,20 @@ export class ChristmasTree3DStage {
       const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
       const bearRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
 
-      // 1. Update shared GLSL shader uniforms (elastic 3D bend + world-normal snow + texture bulbs)
+      // Smoothly damp shader snow cover so surface snow recedes fluidly alongside falling snow powder & clumps
+      if (dt <= 0) {
+        this.displaySnowCover = state.snowRemaining;
+      } else {
+        this.displaySnowCover += (state.snowRemaining - this.displaySnowCover) * Math.min(1, dt * 8.5);
+        if (Math.abs(state.snowRemaining - this.displaySnowCover) < 0.0008) {
+          this.displaySnowCover = state.snowRemaining;
+        }
+      }
+
+      // 1. Update shared GLSL shader uniforms (elastic 3D bend + smooth world-normal snow + texture bulbs)
       a.uniforms.uSwayRad.value = swayRad;
       a.uniforms.uBearSwayRad.value = bearRad;
-      a.uniforms.uSnowCover.value = state.snowRemaining;
+      a.uniforms.uSnowCover.value = this.displaySnowCover;
       a.uniforms.uLightGarland.value = garland;
       a.uniforms.uLightMarquee.value = marquee;
       a.uniforms.uLightPavilion.value = pavilion;
@@ -365,25 +511,50 @@ export class ChristmasTree3DStage {
       a.archPointLight.intensity = pavilion * 2.35 * twinkleB;
       const combinedWarmth = garland * 0.18 + marquee * 0.48 + pavilion * 0.34;
       a.treeWarmFillLight.intensity = combinedWarmth * 2.15;
+      a.coreGlowLight.intensity = (garland * 0.55 + marquee * 0.45) * 1.95 * twinkleA;
+      a.groundBounceMat.opacity = state.lightCharge * 0.34 * twinkleB;
       a.starPointLight.intensity = star * 2.8 * twinkleStar;
 
-      // Sync star halo rays to exact swaying star apex
-      const starBendAngle = -swayRad * 0.92;
-      const sc = a.landmarks.starCenter;
-      const rx = sc.x - a.landmarks.treeAxisX;
-      const ry = sc.y;
-      a.starHaloGroup.position.set(
-        a.landmarks.treeAxisX + rx * Math.cos(starBendAngle) - ry * Math.sin(starBendAngle),
-        rx * Math.sin(starBendAngle) + ry * Math.cos(starBendAngle),
-        sc.z,
-      );
-      a.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
-      a.starHaloGroup.scale.setScalar(0.5 + star * 0.56 * twinkleStar);
-      a.starHaloGroup.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
-          child.material.opacity = star * 0.58 * twinkleStar;
-        }
-      });
+      // Sync star halo rays + volumetric core to exact swaying star hub (skip when star light is off)
+      const starVisible = star > 0.002;
+      a.starHaloGroup.visible = starVisible;
+      if (starVisible) {
+        const sc = a.landmarks.starCenter;
+        const starH = Math.min(1, sc.y / Math.max(0.001, a.landmarks.treeHeight));
+        const starBendAngle = -swayRad * Math.pow(starH, 1.55) * 0.92;
+        const rx = sc.x - a.landmarks.treeAxisX;
+        const ry = sc.y;
+        a.starHaloGroup.position.set(
+          a.landmarks.treeAxisX + rx * Math.cos(starBendAngle) - ry * Math.sin(starBendAngle),
+          rx * Math.sin(starBendAngle) + ry * Math.cos(starBendAngle),
+          sc.z,
+        );
+        a.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
+        a.starHaloGroup.scale.setScalar(0.55 + star * 0.52 * twinkleStar);
+        const meshOpacity = star * 0.62 * twinkleStar;
+        a.starCoreMat.opacity = meshOpacity;
+        a.starRayMat.opacity = meshOpacity;
+        a.starSpriteMat.opacity = star * 0.78 * twinkleStar;
+      }
+
+      // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
+      // while snapping immediately on initial load, reset (dt <= 0), or when sway settles
+      this.shadowUpdateCooldownSec = Math.max(0, this.shadowUpdateCooldownSec - dt);
+      const swayDelta = Math.abs(state.swayAngle - this.lastShadowSwayDeg);
+      const bearDelta = Math.abs(state.bearSwayAngle - this.lastShadowBearSwayDeg);
+      const swayThreshold = this.isMobileDevice ? 0.16 : 0.06;
+      const settlingSnap =
+        Math.abs(state.swayVelocity) < 0.6 && (swayDelta > 0.015 || bearDelta > 0.015);
+      const activeSwayUpdate =
+        this.shadowUpdateCooldownSec <= 0 &&
+        (swayDelta >= swayThreshold || bearDelta >= swayThreshold);
+      if (this.shadowNeedsInitialRender || dt <= 0 || settlingSnap || activeSwayUpdate) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.lastShadowSwayDeg = state.swayAngle;
+        this.lastShadowBearSwayDeg = state.bearSwayAngle;
+        this.shadowNeedsInitialRender = false;
+        this.shadowUpdateCooldownSec = this.isMobileDevice ? 0.05 : 0.033;
+      }
     }
 
     // 4. Atmospheric Sky Dome, Ambient Environment & HDR Bloom Strength
@@ -392,45 +563,107 @@ export class ChristmasTree3DStage {
 
     this.hemiLight.color.lerpColors(this.daySkyColor, this.nightSkyColor, night);
     this.hemiLight.groundColor.lerpColors(this.dayGroundColor, this.nightGroundColor, night);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(1.32, 0.34, night);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.34, night);
 
     this.keyDirLight.color.lerpColors(this.dayKeyColor, this.nightKeyColor, night);
-    this.keyDirLight.intensity = THREE.MathUtils.lerp(1.68, 0.38, night);
+    this.keyDirLight.intensity = THREE.MathUtils.lerp(1.12, 0.38, night);
 
-    this.rimDirLight.intensity = THREE.MathUtils.lerp(0.5, 0.74, night);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.68, 0.24, night);
+    this.rimDirLight.intensity = THREE.MathUtils.lerp(0.68, 0.74, night);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.42, 0.24, night);
 
-    this.bloomPass.strength = state.lightCharge * BLOOM_STRENGTH_MAX;
+    const bloomActive = state.lightCharge > 0.005 && !this.snowCrystalState.active;
+    this.bloomPass.enabled = bloomActive;
+    if (bloomActive) {
+      this.bloomPass.strength = state.lightCharge * BLOOM_STRENGTH_MAX;
+    }
 
-    // 5. Update 3D Particle System
-    this.particles.update(dt, state, this.assembly?.landmarks.treeAxisX ?? -0.88);
+    // 5. Update 3D Particle System (continuous snow cascade + powder mist + sparkles)
+    this.particles.update(dt, state, this.assembly, snowfallBoost);
 
-    // 6. Smooth ±45° Orbit Camera with Gentle Spring Return & Subtle Parallax
-    if (!this.orbitDragging && !this.orbitLockedForInspection) {
+    // 6. Smooth ±45° Orbit Camera, Zoom & Screen-Space Pan
+    const isZoomedIn = this.targetZoomScale < ZOOM_PAN_THRESHOLD;
+    if (!this.orbitDragging && this.activePointers.size < 2 && !this.orbitLockedForInspection) {
       this.idleSinceOrbitSec += dt;
-      if (this.idleSinceOrbitSec > 1.35) {
+      if (!isZoomedIn && this.idleSinceOrbitSec > 1.35) {
         const homeElev = THREE.MathUtils.degToRad(3.5);
         this.targetAzimuth += (0 - this.targetAzimuth) * Math.min(1, dt * 1.45);
         this.targetElevation += (homeElev - this.targetElevation) * Math.min(1, dt * 1.45);
       }
     }
 
-    const damping = Math.min(1, dt * 8.5);
+    // Smoothly re-center pan offset when zooming back out to full diorama view
+    if (!isZoomedIn && this.activePointers.size < 2 && !(this.orbitDragging && this.dragMode === 'pan')) {
+      this.targetPan.lerp(this.zeroVec, Math.min(1, dt * 5.0));
+    }
+
+    const damping = Math.min(1, dt * 9.0);
     this.currentAzimuth += (this.targetAzimuth - this.currentAzimuth) * damping;
     this.currentElevation += (this.targetElevation - this.currentElevation) * damping;
+    this.currentZoomScale += (this.targetZoomScale - this.currentZoomScale) * damping;
+    this.currentPan.lerp(this.targetPan, damping);
 
-    const az = this.currentAzimuth + (this.orbitLockedForInspection ? 0 : this.parallaxX * 0.045);
-    const el = this.currentElevation + (this.orbitLockedForInspection ? 0 : this.parallaxY * 0.025);
-    const activeTarget = this.customCameraFocus?.target ?? this.lookTarget;
-    const activeDist = this.customCameraFocus?.distance ?? this.cameraDistance;
+    const az = this.currentAzimuth + (this.orbitLockedForInspection || isZoomedIn ? 0 : this.parallaxX * 0.045);
+    const el = this.currentElevation + (this.orbitLockedForInspection || isZoomedIn ? 0 : this.parallaxY * 0.025);
+    const baseTarget = this.customCameraFocus?.target ?? this.lookTarget;
+    this.effectiveTarget.copy(baseTarget).add(this.currentPan);
+    const activeDist = (this.customCameraFocus?.distance ?? this.cameraDistance) * this.currentZoomScale;
     const horizDist = Math.cos(el) * activeDist;
 
     this.camera.position.set(
-      activeTarget.x + Math.sin(az) * horizDist,
-      activeTarget.y + Math.sin(el) * activeDist + (this.customCameraFocus ? 0.12 : 0.5),
-      activeTarget.z + Math.cos(az) * horizDist,
+      this.effectiveTarget.x + Math.sin(az) * horizDist,
+      this.effectiveTarget.y + Math.sin(el) * activeDist + (this.customCameraFocus ? 0.12 : 0.5),
+      this.effectiveTarget.z + Math.cos(az) * horizDist,
     );
-    this.camera.lookAt(activeTarget);
+    this.camera.lookAt(this.effectiveTarget);
+    this.camera.updateMatrixWorld();
+
+    // 6b. True 3D tumbling beveled ice-crystal snowflake approaching the camera lens
+    if (this.snowCrystalState.active) {
+      const p = THREE.MathUtils.clamp(this.snowCrystalState.approach, 0, 1);
+      const fadeOp = THREE.MathUtils.clamp(this.snowCrystalState.fadeOpacity, 0, 1);
+      const elSec = this.snowCrystalState.elapsedSec;
+
+      this.camera.getWorldDirection(this.camForward);
+      this.camRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+      this.camUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+
+      const distStart = Math.min(8.8, activeDist * 0.52);
+      const distEnd = 0.5;
+      const dist = THREE.MathUtils.lerp(distStart, distEnd, Math.pow(p, 0.88));
+      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+      const halfW = halfH * this.camera.aspect;
+
+      // Glide smoothly from upper-right corner to exact lens center
+      const moveEase = 1 - Math.pow(1 - p, 2.3);
+      const rightOff = halfW * 0.68 * (1 - moveEase);
+      const upOff = halfH * 0.64 * (1 - moveEase);
+
+      this.snowCrystal.group.visible = fadeOp > 0.004;
+      this.snowCrystal.group.position
+        .copy(this.camera.position)
+        .addScaledVector(this.camForward, dist)
+        .addScaledVector(this.camRight, rightOff)
+        .addScaledVector(this.camUp, upOff);
+
+      // Rich multi-axis 3D tumble (pitch + yaw + axial spin), gently aligning face-on right as it fills the lens
+      const tiltEnv = Math.pow(1 - p, 1.3);
+      const rx = Math.sin(p * Math.PI * 2.1) * 0.96 * tiltEnv;
+      const ry = Math.cos(p * Math.PI * 1.85 + 0.25) * 1.12 * tiltEnv;
+      const rz = p * Math.PI * 2.25 + Math.max(0, elSec - 1.95) * 0.85;
+      this.crystalLocalEuler.set(rx, ry, rz, 'YXZ');
+      this.crystalLocalQuat.setFromEuler(this.crystalLocalEuler);
+      this.snowCrystal.group.quaternion
+        .copy(this.camera.quaternion)
+        .multiply(this.crystalLocalQuat);
+
+      const entryScale = Math.min(1, p / 0.12);
+      const scale =
+        (THREE.MathUtils.lerp(0.22, 1.18, p) + Math.max(0, elSec - 1.95) * 0.22) *
+        (0.15 + 0.85 * entryScale);
+      this.snowCrystal.group.scale.setScalar(scale);
+    } else if (this.snowCrystal.group.visible) {
+      this.snowCrystal.group.visible = false;
+    }
 
     // 7. Render HDR Scene + Selective Bloom + ACES Output
     this.composer.render();
@@ -440,6 +673,7 @@ export class ChristmasTree3DStage {
     this.assembly?.dispose();
     this.palette.dispose();
     this.particles.dispose();
+    this.snowCrystal.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
     this.envTarget.dispose();
@@ -447,26 +681,160 @@ export class ChristmasTree3DStage {
     this.renderer.dispose();
   }
 
+  private resetViewToHome(): void {
+    this.orbitLockedForInspection = false;
+    this.targetZoomScale = 1;
+    this.targetAzimuth = 0;
+    this.targetElevation = THREE.MathUtils.degToRad(3.5);
+    this.targetPan.set(0, 0, 0);
+    this.idleSinceOrbitSec = 0;
+  }
+
+  private getPinchMetrics(): { distance: number; midX: number; midY: number } | null {
+    if (this.activePointers.size < 2) return null;
+    const iter = this.activePointers.values();
+    const p1 = iter.next().value;
+    const p2 = iter.next().value;
+    if (!p1 || !p2) return null;
+    return {
+      distance: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+      midX: (p1.x + p2.x) * 0.5,
+      midY: (p1.y + p2.y) * 0.5,
+    };
+  }
+
+  private clampTargetPan(): void {
+    // Expand pan bounds smoothly as user zooms in so the tree, bears, and star stay reachable without losing the scene
+    const zoomFactor = THREE.MathUtils.clamp((1.05 - this.targetZoomScale) / (1.05 - MIN_ZOOM_SCALE), 0.15, 1);
+    const maxHoriz = 3.2 * zoomFactor;
+    const minY = -2.1 * zoomFactor;
+    const maxY = 5.0 * zoomFactor;
+    this.targetPan.x = THREE.MathUtils.clamp(this.targetPan.x, -maxHoriz, maxHoriz);
+    this.targetPan.z = THREE.MathUtils.clamp(this.targetPan.z, -maxHoriz, maxHoriz);
+    this.targetPan.y = THREE.MathUtils.clamp(this.targetPan.y, minY, maxY);
+  }
+
+  private applyScreenPan(dx: number, dy: number): void {
+    const activeDist = (this.customCameraFocus?.distance ?? this.cameraDistance) * this.currentZoomScale;
+    const halfFovRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
+    const worldPerPixel = (2 * activeDist * Math.tan(halfFovRad)) / Math.max(1, window.innerHeight);
+
+    // Camera horizontal right vector in XZ plane so dragging left/right tracks screen space naturally
+    this.panRightVec.set(Math.cos(this.currentAzimuth), 0, -Math.sin(this.currentAzimuth));
+    this.targetPan.addScaledVector(this.panRightVec, -dx * worldPerPixel);
+    this.targetPan.y += dy * worldPerPixel;
+    this.clampTargetPan();
+  }
+
+  private markOrbitUsed(): void {
+    if (!this.hasOrbitedOnce) {
+      this.hasOrbitedOnce = true;
+      this.onOrbitUsed();
+    }
+  }
+
   private bindOrbitControls(): void {
     const dom = this.renderer.domElement;
 
+    dom.addEventListener('contextmenu', (e: MouseEvent) => {
+      e.preventDefault();
+    });
+
+    dom.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        e.preventDefault();
+        const clampedDelta = THREE.MathUtils.clamp(e.deltaY, -120, 120);
+        const sensitivity = e.ctrlKey ? 0.0085 : 0.0014;
+        this.targetZoomScale = THREE.MathUtils.clamp(
+          this.targetZoomScale * (1 + clampedDelta * sensitivity),
+          MIN_ZOOM_SCALE,
+          MAX_ZOOM_SCALE,
+        );
+        this.clampTargetPan();
+        this.idleSinceOrbitSec = 0;
+        this.markOrbitUsed();
+      },
+      { passive: false },
+    );
+
+    dom.addEventListener('dblclick', () => {
+      this.resetViewToHome();
+    });
+
     dom.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
-      this.orbitDragging = true;
+      if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.orbitLockedForInspection = false;
-      this.orbitPointerId = e.pointerId;
-      this.lastOrbitX = e.clientX;
-      this.lastOrbitY = e.clientY;
       this.idleSinceOrbitSec = 0;
-      dom.classList.add('is-grabbing');
       try {
         dom.setPointerCapture(e.pointerId);
       } catch {
         // Ignore in synthetic test environments
       }
+
+      if (this.activePointers.size === 1) {
+        if (e.pointerType !== 'mouse') {
+          const now = performance.now();
+          if (now - this.lastTapTimeMs < 300) {
+            this.resetViewToHome();
+            this.lastTapTimeMs = 0;
+          } else {
+            this.lastTapTimeMs = now;
+          }
+        }
+        const explicitPan = e.button === 2 || e.button === 1 || e.shiftKey;
+        this.dragMode = explicitPan ? 'pan' : 'orbit';
+        this.orbitDragging = true;
+        this.orbitPointerId = e.pointerId;
+        this.lastOrbitX = e.clientX;
+        this.lastOrbitY = e.clientY;
+        this.lastPinchDistance = null;
+        this.lastPinchMidX = null;
+        this.lastPinchMidY = null;
+        dom.classList.add('is-grabbing');
+      } else if (this.activePointers.size === 2) {
+        this.orbitDragging = false;
+        this.orbitPointerId = null;
+        this.lastTapTimeMs = 0;
+        const pinch = this.getPinchMetrics();
+        this.lastPinchDistance = pinch?.distance ?? null;
+        this.lastPinchMidX = pinch?.midX ?? null;
+        this.lastPinchMidY = pinch?.midY ?? null;
+        dom.classList.remove('is-grabbing');
+      }
     });
 
     dom.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      if (this.activePointers.size >= 2) {
+        const pinch = this.getPinchMetrics();
+        if (pinch) {
+          if (this.lastPinchDistance !== null && pinch.distance > 10) {
+            this.targetZoomScale = THREE.MathUtils.clamp(
+              this.targetZoomScale * (this.lastPinchDistance / pinch.distance),
+              MIN_ZOOM_SCALE,
+              MAX_ZOOM_SCALE,
+            );
+          }
+          if (this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
+            const pdx = pinch.midX - this.lastPinchMidX;
+            const pdy = pinch.midY - this.lastPinchMidY;
+            this.applyScreenPan(pdx, pdy);
+          }
+          this.clampTargetPan();
+          this.idleSinceOrbitSec = 0;
+          this.markOrbitUsed();
+          this.lastPinchDistance = pinch.distance;
+          this.lastPinchMidX = pinch.midX;
+          this.lastPinchMidY = pinch.midY;
+        }
+        return;
+      }
+
       if (this.orbitDragging) {
         if (this.orbitPointerId !== null && e.pointerId !== this.orbitPointerId) return;
         const dx = e.clientX - this.lastOrbitX;
@@ -475,20 +843,24 @@ export class ChristmasTree3DStage {
         this.lastOrbitY = e.clientY;
         this.idleSinceOrbitSec = 0;
 
-        this.targetAzimuth = THREE.MathUtils.clamp(
-          this.targetAzimuth - dx * 0.0062,
-          -MAX_ORBIT_AZIMUTH,
-          MAX_ORBIT_AZIMUTH,
-        );
-        this.targetElevation = THREE.MathUtils.clamp(
-          this.targetElevation + dy * 0.0038,
-          MIN_ORBIT_ELEVATION,
-          MAX_ORBIT_ELEVATION,
-        );
+        if (this.dragMode === 'pan') {
+          this.applyScreenPan(dx, dy);
+        } else {
+          this.targetAzimuth = THREE.MathUtils.clamp(
+            this.targetAzimuth - dx * 0.0062,
+            -MAX_ORBIT_AZIMUTH,
+            MAX_ORBIT_AZIMUTH,
+          );
+          this.targetElevation = THREE.MathUtils.clamp(
+            this.targetElevation + dy * 0.0038,
+            MIN_ORBIT_ELEVATION,
+            MAX_ORBIT_ELEVATION,
+          );
+        }
 
-        if (!this.hasOrbitedOnce && Math.abs(dx) + Math.abs(dy) > 6) {
-          this.hasOrbitedOnce = true;
-          this.onOrbitUsed();
+        if (Math.abs(dx) + Math.abs(dy) > 6) {
+          this.lastTapTimeMs = 0;
+          this.markOrbitUsed();
         }
       } else if (e.pointerType === 'mouse') {
         const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
@@ -499,17 +871,35 @@ export class ChristmasTree3DStage {
     });
 
     const release = (e: PointerEvent): void => {
-      if (!this.orbitDragging) return;
-      if (this.orbitPointerId !== null && e.pointerId !== this.orbitPointerId) return;
-      this.orbitDragging = false;
-      this.orbitPointerId = null;
-      dom.classList.remove('is-grabbing');
+      this.activePointers.delete(e.pointerId);
       try {
         if (dom.hasPointerCapture(e.pointerId)) {
           dom.releasePointerCapture(e.pointerId);
         }
       } catch {
         // Ignore
+      }
+
+      if (this.activePointers.size < 2) {
+        this.lastPinchDistance = null;
+        this.lastPinchMidX = null;
+        this.lastPinchMidY = null;
+      }
+
+      if (this.activePointers.size === 1) {
+        const remaining = this.activePointers.entries().next().value;
+        if (remaining) {
+          this.dragMode = 'orbit';
+          this.orbitDragging = true;
+          this.orbitPointerId = remaining[0];
+          this.lastOrbitX = remaining[1].x;
+          this.lastOrbitY = remaining[1].y;
+          dom.classList.add('is-grabbing');
+        }
+      } else if (this.activePointers.size === 0) {
+        this.orbitDragging = false;
+        this.orbitPointerId = null;
+        dom.classList.remove('is-grabbing');
       }
     };
 

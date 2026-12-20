@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createInitialState,
+  createStateAtProgress,
   DEFAULT_PHYSICS_CONFIG,
   sanitizeSliderInput,
   stepSimulation,
@@ -163,5 +164,41 @@ describe('Christmas tree shake-to-clear and shake-to-light behavior', () => {
     // Releasing slider settles sway back near 0
     const settled = runFrames(extra.state, 180, () => 0, false);
     expect(Math.abs(settled.state.swayAngle)).toBeLessThan(0.2);
+  });
+
+  it('builds coherent clamped snapshots via createStateAtProgress across all phases', () => {
+    const initial = createStateAtProgress(1, 0, 5);
+    expect(initial.phase).toBe('snow_covered');
+    expect(initial.snowRemaining).toBe(1);
+    expect(initial.lightCharge).toBe(0);
+    expect(initial.elapsedTime).toBe(5);
+
+    const midSnow = createStateAtProgress(0.5, 0, 10);
+    expect(midSnow.phase).toBe('shaking_snow');
+    expect(midSnow.snowRemaining).toBe(0.5);
+    expect(midSnow.snowPatches.some((p) => p.cover < 1)).toBe(true);
+
+    const charging = createStateAtProgress(0, 0.5, 12);
+    expect(charging.phase).toBe('charging_lights');
+    expect(charging.snowRemaining).toBe(0);
+    expect(charging.lightCharge).toBe(0.5);
+    expect(charging.lights.garland).toBe(1);
+
+    const clamped = createStateAtProgress(-2, 5, 20);
+    expect(clamped.phase).toBe('lit_complete');
+    expect(clamped.snowRemaining).toBe(0);
+    expect(clamped.lightCharge).toBe(1);
+    expect(clamped.skyNightProgress).toBe(1);
+  });
+
+  it('ignores initial pointer-down position jump without fabricating a shake spike', () => {
+    const initial = createInitialState();
+    const dt = 1 / 60;
+    const engaged = stepSimulation(initial, sanitizeSliderInput(0.95, dt, true));
+    expect(engaged.state.wasDragging).toBe(true);
+    expect(engaged.state.sliderPos).toBe(0.95);
+    expect(engaged.state.sliderVelocity).toBe(0);
+    expect(engaged.state.snowRemaining).toBe(1);
+    expect(engaged.events).toHaveLength(0);
   });
 });

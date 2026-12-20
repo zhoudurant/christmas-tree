@@ -1,36 +1,14 @@
-import '@fontsource/great-vibes/latin-400.css';
-import '@fontsource/cinzel/latin-600.css';
-import '@fontsource/cinzel/latin-700.css';
 import './styles/main.css';
 import { HolidaySoundEngine } from './audio/soundEngine';
-import { createInitialState, sanitizeSliderInput, stepSimulation } from './engine/physics';
-import type { TreePhase, TreeSimulationState } from './engine/types';
+import {
+  createInitialState,
+  createStateAtProgress,
+  sanitizeSliderInput,
+  stepSimulation,
+} from './engine/physics';
+import type { TreeSimulationState } from './engine/types';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import { TactileSliderControl } from './ui/sliderControl';
-
-interface PhaseCopy {
-  readonly badge: string;
-  readonly hint: string;
-}
-
-const PHASE_COPY: Record<TreePhase, PhaseCopy> = {
-  snow_covered: {
-    badge: '覆雪冬日',
-    hint: '左右来回滑动下方木柄，抖落树上的积雪',
-  },
-  shaking_snow: {
-    badge: '抖落积雪',
-    hint: '继续来回晃动，把厚雪一块块抖落下来',
-  },
-  charging_lights: {
-    badge: '暖灯蓄能',
-    hint: '雪落净了！继续左右搓动，逐层点亮 3D 圣诞树',
-  },
-  lit_complete: {
-    badge: '灯火满树',
-    hint: 'Happy Christmas ✨ 轻晃撒星尘 · 拖画面转视角',
-  },
-};
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -40,59 +18,40 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-async function waitForDisplayFonts(timeoutMs = 1200): Promise<void> {
-  if (!('fonts' in document)) return;
-  await Promise.race([
-    Promise.all([
-      document.fonts.load('400 48px "Great Vibes"'),
-      document.fonts.load('600 48px "Cinzel"'),
-      document.fonts.load('700 48px "Cinzel"'),
-      document.fonts.ready,
-    ]).catch(() => undefined),
-    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
-  ]);
-}
-
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLElement>('appShell');
   const webglStage = requireElement<HTMLElement>('webglStage');
   const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
-  const loadingTitle = requireElement<HTMLElement>('loadingTitle');
-  const loadingProgressFill = requireElement<HTMLElement>('loadingProgressFill');
-  const loadingPercent = requireElement<HTMLElement>('loadingPercent');
-  const orbitHint = requireElement<HTMLElement>('orbitHint');
+  const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
-  const phaseBadge = requireElement<HTMLElement>('phaseBadge');
-  const statusHint = requireElement<HTMLElement>('statusHint');
-  const snowMeterFill = requireElement<HTMLElement>('snowMeterFill');
-  const lightMeterFill = requireElement<HTMLElement>('lightMeterFill');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
-  const muteIcon = requireElement<HTMLElement>('muteIcon');
-  const muteLabel = requireElement<HTMLElement>('muteLabel');
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
+  const snowResetOverlay = requireElement<HTMLElement>('snowResetOverlay');
+  const snowResetVeil = requireElement<HTMLElement>('snowResetVeil');
 
   const urlParams = new URLSearchParams(window.location.search);
   const tierParam = urlParams.get('tier');
-  const isMobileTier =
-    tierParam === 'mobile'
-      ? true
-      : tierParam === 'desktop'
-        ? false
-        : window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
+  // Use desktop high-fidelity models & rendering on all devices by default (keep ?tier=mobile for comparison)
+  const isMobileTier = tierParam === 'mobile';
   appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
 
-  // Warm display fonts in parallel instead of delaying 3D model download
-  void waitForDisplayFonts();
-
+  let isModelReady = false;
   let stage: ChristmasTree3DStage;
   try {
     stage = new ChristmasTree3DStage(
       webglStage,
-      () => {
-        orbitHint.classList.add('is-hidden');
-      },
+      () => {},
       isMobileTier,
+      (lost) => {
+        if (lost) {
+          loadingRetryBtn.hidden = true;
+          loadingOverlay.classList.remove('is-hidden');
+        } else if (isModelReady) {
+          stage.render(0, state);
+          loadingOverlay.classList.add('is-hidden');
+        }
+      },
     );
   } catch (err) {
     loadingOverlay.classList.add('is-hidden');
@@ -111,54 +70,101 @@ async function bootstrap(): Promise<void> {
     const parsed = Number(angleParam);
     if (Number.isFinite(parsed)) {
       stage.setCameraOrbitDeg(parsed, 5, true);
-      orbitHint.classList.add('is-hidden');
     }
   }
   const focusParam = urlParams.get('focus');
   if (focusParam === 'giant-bear' || focusParam === 'arch-bear') {
     stage.setCameraFocusPreset(focusParam);
-    orbitHint.classList.add('is-hidden');
   }
 
   const sound = new HolidaySoundEngine();
+  sound.preloadBgm();
+  const unlockAudioOnce = (): void => {
+    sound.unlock();
+  };
+  webglStage.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   const slider = new TactileSliderControl(sliderTrack, sliderKnob, () => {
     sound.unlock();
   });
 
+  const sliderShellStyle = (sliderTrack.parentElement ?? document.documentElement).style;
+
   let state: TreeSimulationState = createInitialState();
-  let lastPhase: TreePhase | null = null;
   let telemetryTick = 0;
+  let lastLightCss = '';
+  let lastSnowCss = '';
+  let lastShakeCss = '';
+  let lastPhaseAttr = '';
+  let lastNightAttr = '';
+  let lastModelReady = '';
+  let lastDrawCalls = '';
+  let lastTriangles = '';
+  let lastSnappedBulbs = '';
+  let lastSnowSamples = '';
+  let lastCameraAzimuth = '';
 
   const syncDomHud = (next: TreeSimulationState): void => {
     const snowCleared = 1 - next.snowRemaining;
-    const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--night', next.skyNightProgress.toFixed(3));
-    rootStyle.setProperty('--light', next.lightCharge.toFixed(3));
-    rootStyle.setProperty('--snow-cleared', snowCleared.toFixed(3));
-    rootStyle.setProperty('--shake', next.shakeActivity.toFixed(3));
+    const lightCss = next.lightCharge.toFixed(2);
+    const snowCss = snowCleared.toFixed(2);
+    const shakeCss = next.shakeActivity.toFixed(2);
 
-    appShell.dataset.phase = next.phase;
-    appShell.dataset.night = next.skyNightProgress > 0.35 ? 'true' : 'false';
+    if (lightCss !== lastLightCss) {
+      lastLightCss = lightCss;
+      sliderShellStyle.setProperty('--light', lightCss);
+    }
+    if (snowCss !== lastSnowCss) {
+      lastSnowCss = snowCss;
+      sliderShellStyle.setProperty('--snow-cleared', snowCss);
+    }
+    if (shakeCss !== lastShakeCss) {
+      lastShakeCss = shakeCss;
+      sliderShellStyle.setProperty('--shake', shakeCss);
+    }
 
-    snowMeterFill.style.width = `${Math.round(snowCleared * 100)}%`;
-    lightMeterFill.style.width = `${Math.round(next.lightCharge * 100)}%`;
-
-    if (lastPhase !== next.phase) {
-      lastPhase = next.phase;
-      const copy = PHASE_COPY[next.phase];
-      phaseBadge.textContent = copy.badge;
-      statusHint.textContent = copy.hint;
+    if (next.phase !== lastPhaseAttr) {
+      lastPhaseAttr = next.phase;
+      appShell.dataset.phase = next.phase;
+    }
+    const nightAttr = next.skyNightProgress > 0.35 ? 'true' : 'false';
+    if (nightAttr !== lastNightAttr) {
+      lastNightAttr = nightAttr;
+      appShell.dataset.night = nightAttr;
     }
 
     telemetryTick++;
-    if (telemetryTick % 12 === 1) {
+    if (telemetryTick % 30 === 1) {
       const stats = stage.getRenderStats();
-      appShell.dataset.modelReady = String(stats.modelReady);
-      appShell.dataset.drawCalls = String(stats.drawCalls);
-      appShell.dataset.triangles = String(stats.triangles);
-      appShell.dataset.snappedBulbs = String(stats.snappedBulbs);
-      appShell.dataset.snowSamples = String(stats.snowSamples);
-      appShell.dataset.cameraAzimuth = String(stats.cameraAzimuthDeg);
+      const modelReadyStr = String(stats.modelReady);
+      const drawCallsStr = String(stats.drawCalls);
+      const trianglesStr = String(stats.triangles);
+      const snappedBulbsStr = String(stats.snappedBulbs);
+      const snowSamplesStr = String(stats.snowSamples);
+      const cameraAzimuthStr = String(stats.cameraAzimuthDeg);
+      if (modelReadyStr !== lastModelReady) {
+        lastModelReady = modelReadyStr;
+        appShell.dataset.modelReady = modelReadyStr;
+      }
+      if (drawCallsStr !== lastDrawCalls) {
+        lastDrawCalls = drawCallsStr;
+        appShell.dataset.drawCalls = drawCallsStr;
+      }
+      if (trianglesStr !== lastTriangles) {
+        lastTriangles = trianglesStr;
+        appShell.dataset.triangles = trianglesStr;
+      }
+      if (snappedBulbsStr !== lastSnappedBulbs) {
+        lastSnappedBulbs = snappedBulbsStr;
+        appShell.dataset.snappedBulbs = snappedBulbsStr;
+      }
+      if (snowSamplesStr !== lastSnowSamples) {
+        lastSnowSamples = snowSamplesStr;
+        appShell.dataset.snowSamples = snowSamplesStr;
+      }
+      if (cameraAzimuthStr !== lastCameraAzimuth) {
+        lastCameraAzimuth = cameraAzimuthStr;
+        appShell.dataset.cameraAzimuth = cameraAzimuthStr;
+      }
     }
   };
 
@@ -166,84 +172,183 @@ async function bootstrap(): Promise<void> {
     const nextMuted = !sound.isMuted();
     sound.setMuted(nextMuted);
     muteBtn.setAttribute('aria-pressed', String(nextMuted));
-    muteIcon.textContent = nextMuted ? '🔇' : '🔊';
-    muteLabel.textContent = nextMuted ? '已静音' : '音效开';
+    muteBtn.classList.toggle('is-muted', nextMuted);
+    muteBtn.setAttribute('aria-label', nextMuted ? '已静音，点击开启音效' : '音效已开，点击静音');
     if (!nextMuted) {
       sound.unlock();
     }
   });
 
+  let snowWipeActive = false;
+  let snowWipeElapsed = 0;
+  let snowWipeResetApplied = false;
+  const SNOW_WIPE_APPROACH_SEC = 1.95;
+  const SNOW_WIPE_HOLD_SEC = 0.25;
+  const SNOW_WIPE_FADE_SEC = 0.95;
+  const SNOW_WIPE_TOTAL_SEC =
+    SNOW_WIPE_APPROACH_SEC + SNOW_WIPE_HOLD_SEC + SNOW_WIPE_FADE_SEC;
+
+  const finishSnowWipe = (): void => {
+    snowWipeActive = false;
+    snowWipeResetApplied = false;
+    resetBtn.classList.remove('is-resnowing');
+    snowResetOverlay.classList.remove('is-active');
+    snowResetVeil.style.opacity = '0';
+    stage.setSnowCrystalTransition(false, 0, 0, 0);
+  };
+
   resetBtn.addEventListener('click', () => {
-    state = createInitialState();
-    lastPhase = null;
-    slider.reset();
-    stage.resetParticles();
-    syncDomHud(state);
+    if (!isModelReady || snowWipeActive) return;
+    snowWipeActive = true;
+    snowWipeElapsed = 0;
+    snowWipeResetApplied = false;
+    resetBtn.classList.add('is-resnowing');
+    snowResetOverlay.classList.add('is-active');
+    snowResetVeil.style.opacity = '0';
+    stage.setSnowCrystalTransition(true, 0, 1, 0);
   });
 
   window.addEventListener('resize', () => {
     stage.resize();
+    slider.invalidateMetrics();
   });
 
   // Start rendering ambient sky & snowflakes immediately while GLB downloads in background
-  stage.render(0, state);
+  stage.render(0, state, 0);
   syncDomHud(state);
 
+  let rafId: number | null = null;
   let prevTimestamp = performance.now();
+
   const frame = (now: number): void => {
+    rafId = null;
+    if (document.hidden) return;
+
     const rawDt = Math.max(0, (now - prevTimestamp) / 1000);
     prevTimestamp = now;
 
     const clampedDt = Math.min(rawDt, 0.05);
-    const sample = slider.sample(clampedDt);
-    const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
-    const result = stepSimulation(state, input);
-    state = result.state;
+    let snowfallBoost = 0;
+    if (isModelReady) {
+      if (snowWipeActive) {
+        snowWipeElapsed += clampedDt;
+        const tWipe = snowWipeElapsed;
 
-    if (result.events.length > 0) {
-      stage.ingestEvents(result.events);
-      sound.handleEvents(result.events);
+        if (tWipe < SNOW_WIPE_APPROACH_SEC) {
+          const p = Math.min(1, tWipe / SNOW_WIPE_APPROACH_SEC);
+          // Bloom frosted white-out veil gently only in the final third as the 3D crystal fills the lens
+          const veilP = Math.max(0, Math.min(1, (p - 0.64) / 0.34));
+          const veilOpacity = veilP * veilP * (3 - 2 * veilP);
+          snowResetVeil.style.opacity = veilOpacity.toFixed(3);
+          stage.setSnowCrystalTransition(true, p, 1, tWipe);
+          snowfallBoost = Math.sin(p * Math.PI) * 0.85;
+        } else if (tWipe < SNOW_WIPE_APPROACH_SEC + SNOW_WIPE_HOLD_SEC) {
+          // 3D crystal & frosted white-out cover 100% of the viewport: snap tree cleanly back to initial state
+          if (!snowWipeResetApplied) {
+            snowWipeResetApplied = true;
+            slider.reset();
+            stage.resetParticles();
+            state = createStateAtProgress(1, 0, state.elapsedTime);
+            stage.setSnowCrystalTransition(false, 1, 0, tWipe);
+            stage.render(0, state, 0);
+            syncDomHud(state);
+          }
+          snowResetVeil.style.opacity = '1';
+        } else if (tWipe < SNOW_WIPE_TOTAL_SEC) {
+          if (!snowWipeResetApplied) {
+            snowWipeResetApplied = true;
+            slider.reset();
+            stage.resetParticles();
+            state = createStateAtProgress(1, 0, state.elapsedTime);
+            stage.setSnowCrystalTransition(false, 1, 0, tWipe);
+            stage.render(0, state, 0);
+            syncDomHud(state);
+          }
+          const q = Math.min(
+            1,
+            (tWipe - SNOW_WIPE_APPROACH_SEC - SNOW_WIPE_HOLD_SEC) / SNOW_WIPE_FADE_SEC,
+          );
+          const fadeOut = 1 - q * q * (3 - 2 * q);
+          snowResetVeil.style.opacity = fadeOut.toFixed(3);
+          snowfallBoost = fadeOut * 0.4;
+        } else {
+          if (!snowWipeResetApplied) {
+            slider.reset();
+            stage.resetParticles();
+            state = createStateAtProgress(1, 0, state.elapsedTime);
+            stage.render(0, state, 0);
+            syncDomHud(state);
+          }
+          finishSnowWipe();
+        }
+      } else {
+        const sample = slider.sample(clampedDt);
+        const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
+        const result = stepSimulation(state, input);
+        state = result.state;
+
+        if (result.events.length > 0) {
+          stage.ingestEvents(result.events, state);
+          sound.handleEvents(result.events);
+        }
+      }
     }
 
-    stage.render(clampedDt, state);
+    stage.render(clampedDt, state, snowfallBoost);
     syncDomHud(state);
 
-    window.requestAnimationFrame(frame);
+    rafId = window.requestAnimationFrame(frame);
   };
-  window.requestAnimationFrame(frame);
 
-  // Load all 3 optimized GLB models in parallel (mobile tier ~3.5 MB, desktop tier ~13.8 MB)
+  const startLoop = (): void => {
+    if (rafId !== null || document.hidden) return;
+    prevTimestamp = performance.now();
+    rafId = window.requestAnimationFrame(frame);
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    sound.setPageHidden(document.hidden);
+    if (document.hidden) {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    } else {
+      startLoop();
+    }
+  });
+
+  startLoop();
+
   const modelDir = isMobileTier ? './models/mobile' : './models';
-  try {
-    await stage.loadModel(
-      {
+  const loadSceneModels = async (): Promise<void> => {
+    loadingRetryBtn.hidden = true;
+
+    try {
+      await stage.loadModel({
         treeUrl: `${modelDir}/happy-christmas.glb`,
         archBearUrl: `${modelDir}/arch-bear.glb`,
         giantBearUrl: `${modelDir}/giant-bear.glb`,
         isMobile: isMobileTier,
-      },
-      (frac) => {
-        const pct = Math.min(99, Math.max(6, Math.round(frac * 94)));
-        loadingProgressFill.style.width = `${pct}%`;
-        loadingPercent.textContent = `${pct}%`;
-        if (pct >= 90) {
-          loadingTitle.textContent = '正在铺上冬雪与灯光…';
-        }
-      },
-    );
-    loadingProgressFill.style.width = '100%';
-    loadingPercent.textContent = '100%';
-    stage.render(0, state);
-    telemetryTick = 0;
-    syncDomHud(state);
-    window.setTimeout(() => {
-      loadingOverlay.classList.add('is-hidden');
-    }, 160);
-  } catch (err) {
-    loadingTitle.textContent = '3D 模型加载失败，请刷新重试';
-    loadingPercent.textContent = '';
-    console.error('Failed to load GLB model:', err);
-  }
+      });
+      isModelReady = true;
+      stage.render(0, state);
+      telemetryTick = 0;
+      syncDomHud(state);
+      window.setTimeout(() => {
+        loadingOverlay.classList.add('is-hidden');
+      }, 160);
+    } catch (err) {
+      loadingRetryBtn.hidden = false;
+      console.error('Failed to load GLB model:', err);
+    }
+  };
+
+  loadingRetryBtn.addEventListener('click', () => {
+    void loadSceneModels();
+  });
+
+  void loadSceneModels();
 }
 
 void bootstrap();

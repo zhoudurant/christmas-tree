@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
-import { dedup, meshopt, prune, textureCompress } from '@gltf-transform/functions';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRTextureBasisu } from '@gltf-transform/extensions';
+import { dedup, meshopt, prune, weld } from '@gltf-transform/functions';
+import { encodeToKTX2 } from 'ktx2-encoder';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
@@ -17,18 +18,22 @@ const TREE_SOURCE_GLB = path.join(RAW_DIR, '20261217134452_f6bd6022_HappyChristm
 const ARCH_BEAR_SOURCE_GLB = path.join(RAW_DIR, '20261217203048_2d173909.glb');
 const GIANT_BEAR_SOURCE_GLB = path.join(RAW_DIR, '20261217204048_f256f2ba.glb');
 
-function countMeshTriangles(mesh) {
+function countMeshStats(doc) {
   let tris = 0;
-  for (const prim of mesh.listPrimitives()) {
-    const idx = prim.getIndices();
-    if (idx) {
-      tris += idx.getCount() / 3;
-    } else {
+  let verts = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
       const pos = prim.getAttribute('POSITION');
-      if (pos) tris += pos.getCount() / 3;
+      if (pos) verts += pos.getCount();
+      const idx = prim.getIndices();
+      if (idx) {
+        tris += idx.getCount() / 3;
+      } else if (pos) {
+        tris += pos.getCount() / 3;
+      }
     }
   }
-  return Math.round(tris);
+  return { tris: Math.round(tris), verts };
 }
 
 function sumTextureBytes(doc) {
@@ -36,6 +41,16 @@ function sumTextureBytes(doc) {
     .getRoot()
     .listTextures()
     .reduce((acc, tex) => acc + (tex.getImage()?.byteLength || 0), 0);
+}
+
+function listTextureSlots(doc, texture) {
+  const root = doc.getRoot();
+  const slots = texture
+    .getGraph()
+    .listParentEdges(texture)
+    .filter((edge) => edge.getParent() !== root)
+    .map((edge) => edge.getName());
+  return Array.from(new Set(slots));
 }
 
 /**
@@ -265,6 +280,94 @@ function simplifyDocumentMeshes(doc, targetTris, maxError = 0.008) {
   }
 }
 
+/**
+ * Khronos glTF industry-standard hybrid KTX2 compression directly from lossless source images:
+ * - baseColorTexture (sRGB): ETC1S max-quality (q=255) + mipmaps -> ~0.5 B/px GPU VRAM (8x smaller than RGBA8) with crisp 4K clarity & compact network size.
+ * - normalTexture / metallicRoughnessTexture (linear): UASTC + Zstd + RDO + mipmaps -> ~1 B/px GPU VRAM (ASTC/BC7) with razor-sharp tangent normals & speculars (zero WebP artifacts).
+ */
+async function compressTexturesToKtx2(doc, opts) {
+  const textures = doc.getRoot().listTextures();
+  let encodedAny = false;
+  let estVramBytes = 0;
+
+  for (const texture of textures) {
+    const srcImage = texture.getImage();
+    if (!srcImage) continue;
+
+    const slots = listTextureSlots(doc, texture);
+    const isNormal = slots.includes('normalTexture');
+    const isLinearData =
+      isNormal || slots.includes('metallicRoughnessTexture') || slots.includes('occlusionTexture');
+    const isColor = !isLinearData;
+
+    const targetSize = isColor ? opts.colorTexMax : opts.dataTexMax;
+    const kernel = isNormal ? sharp.kernel.mitchell : sharp.kernel.lanczos3;
+
+    const { data, info } = await sharp(srcImage)
+      .resize(targetSize, targetSize, {
+        fit: 'inside',
+        withoutEnlargement: true,
+        kernel,
+      })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const rgba = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const imageDecoder = async () => ({
+      width: info.width,
+      height: info.height,
+      data: rgba,
+    });
+
+    const encodeOptions = isColor
+      ? {
+          isUASTC: false,
+          isKTX2File: true,
+          generateMipmap: true,
+          qualityLevel: opts.etc1sQuality ?? 255,
+          compressionLevel: opts.etc1sCompressionLevel ?? 2,
+          isPerceptual: true,
+          isSetKTX2SRGBTransferFunc: true,
+          imageDecoder,
+        }
+      : {
+          isUASTC: true,
+          isKTX2File: true,
+          needSupercompression: true,
+          generateMipmap: true,
+          uastcLDRQualityLevel: 1,
+          enableRDO: true,
+          rdoQualityLevel: isNormal ? opts.normalRdoQuality ?? 1.8 : opts.dataRdoQuality ?? 2.0,
+          isNormalMap: isNormal,
+          isPerceptual: false,
+          isSetKTX2SRGBTransferFunc: false,
+          imageDecoder,
+        };
+
+    const ktx2Data = await encodeToKTX2(new Uint8Array(1), encodeOptions);
+
+    texture.setImage(ktx2Data);
+    texture.setMimeType('image/ktx2');
+    encodedAny = true;
+
+    // GPU compressed VRAM: ETC1S -> 0.5 B/px (ETC2/BC1); UASTC -> 1.0 B/px (ASTC 4x4/BC7), x 4/3 for mipmaps
+    const bytesPerPixel = isColor ? 0.5 : 1.0;
+    estVramBytes += Math.round(info.width * info.height * bytesPerPixel * (4 / 3));
+
+    const slotLabel = slots.join(',') || 'unassigned';
+    const codecLabel = isColor ? `ETC1S-q${opts.etc1sQuality ?? 255}` : isNormal ? 'UASTC-normal' : 'UASTC-linear';
+    console.log(
+      `    [ktx2] ${slotLabel}: ${info.width}x${info.height} (${codecLabel}) -> ${(ktx2Data.byteLength / 1024).toFixed(0)} KB`,
+    );
+  }
+
+  if (encodedAny) {
+    doc.createExtension(KHRTextureBasisu).setRequired(true);
+  }
+  return estVramBytes;
+}
+
 async function optimizeSingleAsset(io, opts) {
   const t0 = Date.now();
   const doc = await io.read(opts.sourcePath);
@@ -273,18 +376,15 @@ async function optimizeSingleAsset(io, opts) {
     opts.preProcess(doc);
   }
 
+  // Weld coincident vertices before simplification to cut fragmented AI-mesh vertex overhead
+  await doc.transform(prune(), weld({ overwrite: false }));
+
   simplifyDocumentMeshes(doc, opts.targetTris, opts.maxError ?? 0.01);
 
+  await doc.transform(prune(), dedup());
+  const estVramBytes = await compressTexturesToKtx2(doc, opts);
+
   await doc.transform(
-    prune(),
-    dedup(),
-    textureCompress({
-      encoder: sharp,
-      targetFormat: 'webp',
-      resize: [opts.texMax, opts.texMax],
-      quality: opts.webpQuality,
-      effort: 5,
-    }),
     meshopt({
       encoder: MeshoptEncoder,
       level: 'high',
@@ -297,16 +397,13 @@ async function optimizeSingleAsset(io, opts) {
 
   const outBytes = fs.statSync(opts.outputPath).size;
   const texBytes = sumTextureBytes(doc);
-  const totalTris = doc
-    .getRoot()
-    .listMeshes()
-    .reduce((sum, m) => sum + countMeshTriangles(m), 0);
+  const { tris, verts } = countMeshStats(doc);
   const sec = ((Date.now() - t0) / 1000).toFixed(1);
 
   console.log(
-    `  ✅ ${opts.label}: ${(outBytes / 1024 / 1024).toFixed(2)} MB (贴图 ${(texBytes / 1024 / 1024).toFixed(2)} MB) | ${totalTris.toLocaleString()} tris | ${sec}s -> ${path.relative(PROJECT_ROOT, opts.outputPath)}`,
+    `  ✅ ${opts.label}: ${(outBytes / 1024 / 1024).toFixed(2)} MB (KTX2贴图 ${(texBytes / 1024 / 1024).toFixed(2)} MB | GPU显存约 ${(estVramBytes / 1024 / 1024).toFixed(1)} MB) | ${tris.toLocaleString()} tris / ${verts.toLocaleString()} verts | ${sec}s -> ${path.relative(PROJECT_ROOT, opts.outputPath)}`,
   );
-  return outBytes;
+  return { outBytes, estVramBytes, tris, verts };
 }
 
 async function main() {
@@ -319,72 +416,100 @@ async function main() {
     'meshopt.encoder': MeshoptEncoder,
   });
 
-  console.log('=== 1. 构建桌面高清档（4K 主树 + 2K 双熊）===');
-  const desktopTreeBytes = await optimizeSingleAsset(io, {
+  console.log('=== 1. 构建桌面高清档（KTX2 混合编码：4K主树ETC1S色图 + 2K UASTC法线/MR + 2K大熊 + 1K拱门熊）===');
+  const desktopTree = await optimizeSingleAsset(io, {
     label: 'Desktop Tree',
     sourcePath: TREE_SOURCE_GLB,
     outputPath: path.join(PUBLIC_MODELS_DIR, 'happy-christmas.glb'),
     preProcess: exciseOldBearsAndRightBoxFromTree,
     targetTris: 460_000,
     maxError: 0.008,
-    texMax: 4096,
-    webpQuality: 82,
+    colorTexMax: 4096,
+    dataTexMax: 2048,
+    etc1sQuality: 255,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 1.8,
+    dataRdoQuality: 2.0,
   });
-  const desktopArchBytes = await optimizeSingleAsset(io, {
+  const desktopArch = await optimizeSingleAsset(io, {
     label: 'Desktop Arch Bear',
     sourcePath: ARCH_BEAR_SOURCE_GLB,
     outputPath: path.join(PUBLIC_MODELS_DIR, 'arch-bear.glb'),
     preProcess: extractOnlyArchBear,
-    targetTris: 42_000,
-    maxError: 0.012,
-    texMax: 2048,
-    webpQuality: 84,
+    targetTris: 18_000,
+    maxError: 0.01,
+    colorTexMax: 1024,
+    dataTexMax: 1024,
+    etc1sQuality: 255,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 1.6,
+    dataRdoQuality: 1.8,
   });
-  const desktopGiantBytes = await optimizeSingleAsset(io, {
+  const desktopGiant = await optimizeSingleAsset(io, {
     label: 'Desktop Giant Bear+Box',
     sourcePath: GIANT_BEAR_SOURCE_GLB,
     outputPath: path.join(PUBLIC_MODELS_DIR, 'giant-bear.glb'),
     targetTris: 95_000,
     maxError: 0.012,
-    texMax: 2048,
-    webpQuality: 84,
+    colorTexMax: 2048,
+    dataTexMax: 2048,
+    etc1sQuality: 255,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 1.6,
+    dataRdoQuality: 1.8,
   });
 
-  console.log('\n=== 2. 构建手机轻快档（2K 主树 + 1K 双熊，提速 3-4 倍）===');
-  const mobileTreeBytes = await optimizeSingleAsset(io, {
+  console.log('\n=== 2. 构建手机轻快档（KTX2 混合编码：2K主树 + 1K法线/MR + 1K双熊）===');
+  const mobileTree = await optimizeSingleAsset(io, {
     label: 'Mobile Tree',
     sourcePath: TREE_SOURCE_GLB,
     outputPath: path.join(MOBILE_MODELS_DIR, 'happy-christmas.glb'),
     preProcess: exciseOldBearsAndRightBoxFromTree,
     targetTris: 120_000,
     maxError: 0.018,
-    texMax: 2048,
-    webpQuality: 70,
+    colorTexMax: 2048,
+    dataTexMax: 1024,
+    etc1sQuality: 220,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 2.2,
+    dataRdoQuality: 2.4,
   });
-  const mobileArchBytes = await optimizeSingleAsset(io, {
+  const mobileArch = await optimizeSingleAsset(io, {
     label: 'Mobile Arch Bear',
     sourcePath: ARCH_BEAR_SOURCE_GLB,
     outputPath: path.join(MOBILE_MODELS_DIR, 'arch-bear.glb'),
     preProcess: extractOnlyArchBear,
     targetTris: 14_000,
     maxError: 0.02,
-    texMax: 1024,
-    webpQuality: 72,
+    colorTexMax: 1024,
+    dataTexMax: 512,
+    etc1sQuality: 220,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 2.2,
+    dataRdoQuality: 2.4,
   });
-  const mobileGiantBytes = await optimizeSingleAsset(io, {
+  const mobileGiant = await optimizeSingleAsset(io, {
     label: 'Mobile Giant Bear+Box',
     sourcePath: GIANT_BEAR_SOURCE_GLB,
     outputPath: path.join(MOBILE_MODELS_DIR, 'giant-bear.glb'),
     targetTris: 30_000,
     maxError: 0.02,
-    texMax: 1024,
-    webpQuality: 72,
+    colorTexMax: 1024,
+    dataTexMax: 1024,
+    etc1sQuality: 220,
+    etc1sCompressionLevel: 2,
+    normalRdoQuality: 2.2,
+    dataRdoQuality: 2.4,
   });
 
-  const desktopTotal = (desktopTreeBytes + desktopArchBytes + desktopGiantBytes) / 1024 / 1024;
-  const mobileTotal = (mobileTreeBytes + mobileArchBytes + mobileGiantBytes) / 1024 / 1024;
+  const desktopMB = (desktopTree.outBytes + desktopArch.outBytes + desktopGiant.outBytes) / 1024 / 1024;
+  const desktopVramMB = (desktopTree.estVramBytes + desktopArch.estVramBytes + desktopGiant.estVramBytes) / 1024 / 1024;
+  const mobileMB = (mobileTree.outBytes + mobileArch.outBytes + mobileGiant.outBytes) / 1024 / 1024;
+  const mobileVramMB = (mobileTree.estVramBytes + mobileArch.estVramBytes + mobileGiant.estVramBytes) / 1024 / 1024;
   console.log(
-    `\n🎉 全部 6 个资产构建完成：桌面端合计 ${desktopTotal.toFixed(2)} MB | 手机端合计 ${mobileTotal.toFixed(2)} MB`,
+    `\n🎉 全部 6 个 KTX2 资产构建完成：` +
+      `\n   桌面高清档：磁盘 ${desktopMB.toFixed(2)} MB | GPU 贴图显存约 ${desktopVramMB.toFixed(1)} MB (原 ~384 MB)` +
+      `\n   手机轻快档：磁盘 ${mobileMB.toFixed(2)} MB | GPU 贴图显存约 ${mobileVramMB.toFixed(1)} MB`,
   );
 }
 

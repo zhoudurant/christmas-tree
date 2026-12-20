@@ -15,6 +15,10 @@ export class TactileSliderControl {
   private hasInteracted = false;
   private keyboardHoldTimer: number | null = null;
   private keyboardDriving = false;
+  private lastRenderedPos = Number.NaN;
+  private lastAriaValue = Number.NaN;
+  private cachedMinX = 0;
+  private cachedSpan = 0;
 
   constructor(
     trackEl: HTMLElement,
@@ -37,20 +41,25 @@ export class TactileSliderControl {
         if (Math.abs(diff) < 0.01) {
           this.position = this.targetKeyboardPos;
         }
-      } else {
+        this.renderKnob();
+      } else if (this.position !== 0) {
         // Gentle magnetic spring back toward center when released
         this.position += (0 - this.position) * Math.min(1, dt * 8.5);
         if (Math.abs(this.position) < 0.002) {
           this.position = 0;
         }
+        this.renderKnob();
       }
-      this.renderKnob();
     }
 
     return {
       position: this.position,
       isDragging: this.isDragging || this.keyboardDriving,
     };
+  }
+
+  public invalidateMetrics(): void {
+    this.cachedSpan = 0;
   }
 
   public reset(): void {
@@ -72,22 +81,33 @@ export class TactileSliderControl {
     this.onFirstInteract();
   }
 
-  private clientXToNormalized(clientX: number): number {
+  private refreshTrackMetrics(): void {
     const rect = this.trackEl.getBoundingClientRect();
     const usablePadding = 22;
-    const minX = rect.left + usablePadding;
-    const maxX = rect.right - usablePadding;
-    const span = Math.max(1, maxX - minX);
-    const ratio = (clientX - minX) / span;
+    this.cachedMinX = rect.left + usablePadding;
+    this.cachedSpan = Math.max(1, rect.right - usablePadding - this.cachedMinX);
+  }
+
+  private clientXToNormalized(clientX: number): number {
+    if (this.cachedSpan <= 0) {
+      this.refreshTrackMetrics();
+    }
+    const ratio = (clientX - this.cachedMinX) / this.cachedSpan;
     const clamped = Math.max(0, Math.min(1, ratio));
     return clamped * 2 - 1;
   }
 
   private renderKnob(): void {
+    if (Math.abs(this.position - this.lastRenderedPos) < 0.0005) return;
+    this.lastRenderedPos = this.position;
     const pct = ((this.position + 1) / 2) * 100;
     const insetPct = 5 + pct * 0.9;
     this.knobEl.style.left = `${insetPct.toFixed(2)}%`;
-    this.trackEl.setAttribute('aria-valuenow', String(Math.round(this.position * 100)));
+    const ariaVal = Math.round(this.position * 100);
+    if (ariaVal !== this.lastAriaValue) {
+      this.lastAriaValue = ariaVal;
+      this.trackEl.setAttribute('aria-valuenow', String(ariaVal));
+    }
   }
 
   private bindEvents(): void {
@@ -97,6 +117,7 @@ export class TactileSliderControl {
       this.keyboardDriving = false;
       this.isDragging = true;
       this.activePointerId = e.pointerId;
+      this.refreshTrackMetrics();
       try {
         this.trackEl.setPointerCapture(e.pointerId);
       } catch {

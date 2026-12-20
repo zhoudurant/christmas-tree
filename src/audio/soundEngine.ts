@@ -1,18 +1,36 @@
 import type { SimulationEvent } from '../engine/types';
 
+const BGM_URL = './audio/bgm-christmas-loop.m4a';
+const BGM_TARGET_VOLUME = 0.42;
+
 /**
- * Tasteful procedural Web Audio soundscape:
+ * Holiday Web Audio soundscape:
+ * - Seamless stereo concert-hall background music loop (with smooth fade-in/out & gapless trim)
  * - Soft filtered snow-rustle when shaking off snow
  * - Delicate celesta / music-box chimes as each lighting circuit awakens
  * - Warm harmonic arpeggio when full illumination completes
- * Zero external audio assets; unlocks automatically on first user gesture.
+ * Unlocks automatically on first user gesture.
  */
 export class HolidaySoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private bgmRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private bgmBuffer: AudioBuffer | null = null;
+  private bgmDecoding = false;
+  private bgmSource: AudioBufferSourceNode | null = null;
+  private bgmGain: GainNode | null = null;
   private muted = false;
+  private pageHidden = false;
   private lastSnowSoundAt = 0;
   private lastSparkleSoundAt = 0;
+
+  public preloadBgm(): void {
+    if (!this.bgmRawPromise) {
+      this.bgmRawPromise = fetch(BGM_URL)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null);
+    }
+  }
 
   public isMuted(): boolean {
     return this.muted;
@@ -20,15 +38,51 @@ export class HolidaySoundEngine {
 
   public setMuted(nextMuted: boolean): void {
     this.muted = nextMuted;
+    this.syncBgmGain(0.35);
+    if (!nextMuted && !this.pageHidden) {
+      this.unlock();
+    }
+  }
+
+  public setPageHidden(hidden: boolean): void {
+    this.pageHidden = hidden;
+    if (!this.ctx) return;
+    if (hidden) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (!this.muted) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      this.syncBgmGain(0.35);
+    }
   }
 
   public unlock(): void {
-    if (this.muted) return;
+    this.preloadBgm();
+    if (this.muted || this.pageHidden) return;
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {
-        // Ignore autoplay rejection until next direct user gesture
-      });
+    if (!ctx) return;
+
+    const startOrResume = (): void => {
+      if (this.muted || this.pageHidden) return;
+      if (this.bgmBuffer) {
+        this.ensureBgmPlaying(ctx);
+      } else {
+        void this.decodeAndStartBgm(ctx);
+      }
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => startOrResume())
+        .catch(() => {
+          // Ignore autoplay rejection until next direct user gesture
+        });
+    } else {
+      startOrResume();
     }
   }
 
@@ -82,6 +136,70 @@ export class HolidaySoundEngine {
       this.lastSnowSoundAt = now;
       this.playSnowRustle(ctx, maxSnowIntensity);
     }
+  }
+
+  private async decodeAndStartBgm(ctx: AudioContext): Promise<void> {
+    if (this.bgmBuffer || this.bgmDecoding) return;
+    this.bgmDecoding = true;
+    try {
+      this.preloadBgm();
+      const raw = await this.bgmRawPromise;
+      if (!raw) return;
+      // Copy buffer so decodeAudioData can safely detach its ArrayBuffer
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      this.bgmBuffer = decoded;
+      if (!this.muted && !this.pageHidden && ctx.state === 'running') {
+        this.ensureBgmPlaying(ctx);
+      }
+    } catch {
+      // Ignore decode failure so interactive SFX remain unaffected
+    } finally {
+      this.bgmDecoding = false;
+    }
+  }
+
+  private ensureBgmPlaying(ctx: AudioContext): void {
+    if (!this.bgmBuffer || this.bgmSource) return;
+
+    const gain = this.bgmGain ?? ctx.createGain();
+    if (!this.bgmGain) {
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.connect(ctx.destination);
+      this.bgmGain = gain;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.bgmBuffer;
+    src.loop = true;
+
+    // Trim any tiny codec priming silence (< -75 dB within 60ms of edges) for sample-accurate gapless looping
+    const ch0 = this.bgmBuffer.getChannelData(0);
+    const maxEdgeScan = Math.min(Math.floor(this.bgmBuffer.sampleRate * 0.06), Math.floor(ch0.length * 0.1));
+    let startSample = 0;
+    while (startSample < maxEdgeScan && Math.abs(ch0[startSample] ?? 0) < 0.00018) {
+      startSample++;
+    }
+    let endSample = ch0.length - 1;
+    while (endSample > ch0.length - maxEdgeScan && Math.abs(ch0[endSample] ?? 0) < 0.00018) {
+      endSample--;
+    }
+    src.loopStart = startSample / this.bgmBuffer.sampleRate;
+    src.loopEnd = (endSample + 1) / this.bgmBuffer.sampleRate;
+
+    src.connect(gain);
+    src.start(ctx.currentTime, src.loopStart);
+    this.bgmSource = src;
+
+    this.syncBgmGain(1.4);
+  }
+
+  private syncBgmGain(rampSec: number): void {
+    if (!this.ctx || !this.bgmGain) return;
+    const now = this.ctx.currentTime;
+    const target = this.muted || this.pageHidden ? 0.0001 : BGM_TARGET_VOLUME;
+    this.bgmGain.gain.cancelScheduledValues(now);
+    this.bgmGain.gain.setValueAtTime(Math.max(0.0001, this.bgmGain.gain.value), now);
+    this.bgmGain.gain.linearRampToValueAtTime(target, now + rampSec);
   }
 
   private ensureContext(): AudioContext | null {

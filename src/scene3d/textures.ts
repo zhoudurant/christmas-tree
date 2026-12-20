@@ -32,364 +32,127 @@ function finalizeTexture(
   return tex;
 }
 
-function drawFourPointStar(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  outerR: number,
-  fill: string,
-): void {
-  const innerR = outerR * 0.24;
-  ctx.save();
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - outerR);
-  ctx.quadraticCurveTo(cx + innerR, cy - innerR, cx + outerR, cy);
-  ctx.quadraticCurveTo(cx + innerR, cy + innerR, cx, cy + outerR);
-  ctx.quadraticCurveTo(cx - innerR, cy + innerR, cx - outerR, cy);
-  ctx.quadraticCurveTo(cx - innerR, cy - innerR, cx, cy - outerR);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-export interface SignTextureSet {
-  readonly colorMap: THREE.CanvasTexture;
-  readonly emissiveMap: THREE.CanvasTexture;
-  readonly alphaMap: THREE.CanvasTexture;
-}
-
 /**
- * Generates curved-belt "Happy Christmas" glowing calligraphic script textures
- * with crisp alpha cutout so the letters hover naturally in front of 3D pine boughs.
+ * Fast deterministic 2D value noise for organic powdery snowdrifts and fine snow-grain micro-relief.
  */
-export function createHappyChristmasTextures(): SignTextureSet {
-  const w = 1536;
-  const h = 768;
-
-  const colorC = createCanvas(w, h);
-  const emissiveC = createCanvas(w, h);
-  const alphaC = createCanvas(w, h);
-
-  const scriptFont = '400 220px "Great Vibes", "Snell Roundhand", "Brush Script MT", Georgia, cursive';
-  const scriptFontBottom = '400 232px "Great Vibes", "Snell Roundhand", "Brush Script MT", Georgia, cursive';
-
-  const drawSignPass = (
-    ctx: CanvasRenderingContext2D,
-    mode: 'color' | 'emissive' | 'alpha',
-  ): void => {
-    ctx.clearRect(0, 0, w, h);
-    if (mode !== 'color') {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    ctx.save();
-    ctx.translate(w * 0.5, h * 0.5);
-    ctx.rotate(-0.04);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    // Flanking 4-point sparkle stars echoing the Hangzhou Kerry Centre tree
-    const stars: readonly [number, number, number][] = [
-      [-430, -145, 34],
-      [430, -155, 32],
-      [-515, 70, 28],
-      [515, 45, 34],
-      [-285, -225, 22],
-      [310, 225, 24],
-    ];
-
-    for (const [sx, sy, sr] of stars) {
-      if (mode === 'alpha') {
-        drawFourPointStar(ctx, sx, sy, sr * 1.05, '#ffffff');
-      } else if (mode === 'emissive') {
-        ctx.shadowColor = '#ffd978';
-        ctx.shadowBlur = 22;
-        drawFourPointStar(ctx, sx, sy, sr, '#fff4cc');
-      } else {
-        drawFourPointStar(ctx, sx, sy, sr, '#f6ebd2');
-      }
-    }
-
-    if (mode === 'alpha') {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = '#ffffff';
-      ctx.fillStyle = '#ffffff';
-      ctx.lineWidth = 18;
-      ctx.font = scriptFont;
-      ctx.strokeText('Happy', 0, -110);
-      ctx.fillText('Happy', 0, -110);
-      ctx.font = scriptFontBottom;
-      ctx.strokeText('Christmas', 0, 128);
-      ctx.fillText('Christmas', 0, 128);
-    } else if (mode === 'emissive') {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.shadowColor = '#ffbe4d';
-      ctx.shadowBlur = 32;
-      ctx.strokeStyle = '#ffe08a';
-      ctx.fillStyle = '#fffdf2';
-      ctx.lineWidth = 10;
-      ctx.font = scriptFont;
-      ctx.strokeText('Happy', 0, -110);
-      ctx.fillText('Happy', 0, -110);
-      ctx.font = scriptFontBottom;
-      ctx.strokeText('Christmas', 0, 128);
-      ctx.fillText('Christmas', 0, 128);
-    } else {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      // Gold metallic bevel outline + creamy ivory tube face
-      ctx.strokeStyle = '#c5923e';
-      ctx.fillStyle = '#f8f0dc';
-      ctx.lineWidth = 14;
-      ctx.font = scriptFont;
-      ctx.strokeText('Happy', 0, -110);
-      ctx.fillText('Happy', 0, -110);
-      ctx.font = scriptFontBottom;
-      ctx.strokeText('Christmas', 0, 128);
-      ctx.fillText('Christmas', 0, 128);
-    }
-    ctx.restore();
-  };
-
-  drawSignPass(colorC.ctx, 'color');
-  drawSignPass(emissiveC.ctx, 'emissive');
-  drawSignPass(alphaC.ctx, 'alpha');
-
-  return {
-    colorMap: finalizeTexture(colorC.canvas, true),
-    emissiveMap: finalizeTexture(emissiveC.canvas, true),
-    alphaMap: finalizeTexture(alphaC.canvas, false),
-  };
+function hash2(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
-export interface BannerTexturePair {
-  readonly colorMap: THREE.CanvasTexture;
-  readonly emissiveMap: THREE.CanvasTexture;
+function valueNoise2(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy);
+  const b = hash2(ix + 1, iy);
+  const c = hash2(ix, iy + 1);
+  const d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function fbm2(x: number, y: number): number {
+  return (
+    0.54 * valueNoise2(x, y) +
+    0.29 * valueNoise2(x * 2.13 + 11.7, y * 2.13 + 5.3) +
+    0.17 * valueNoise2(x * 4.47 + 3.1, y * 4.47 + 19.4)
+  );
 }
 
 /**
- * Generates ornate crimson-velvet & gold-leaf signage for the pavilion pediment ("GIFT FOR YOU")
- * and side wings ("BEST WISHES", "JOY & PEACE").
- */
-export function createBannerTexture(
-  text: string,
-  fontSize: number,
-  width: number,
-  height: number,
-  subtitle?: string,
-): BannerTexturePair {
-  const colorC = createCanvas(width, height);
-  const emissiveC = createCanvas(width, height);
-
-  const paint = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
-    if (isEmissive) {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, width, height);
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, height);
-      grad.addColorStop(0, '#961c28');
-      grad.addColorStop(0.55, '#72121b');
-      grad.addColorStop(1, '#4c0a11');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Embossed inner double gold border
-      ctx.strokeStyle = '#e5be63';
-      ctx.lineWidth = 8;
-      ctx.strokeRect(14, 14, width - 28, height - 28);
-      ctx.strokeStyle = 'rgba(255, 232, 168, 0.55)';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(26, 26, width - 52, height - 52);
-    }
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 ${fontSize}px "Cinzel", Didot, Georgia, serif`;
-    const mainY = subtitle ? height * 0.43 : height * 0.52;
-
-    if (isEmissive) {
-      ctx.shadowColor = '#ffc860';
-      ctx.shadowBlur = 18;
-      ctx.fillStyle = '#ffe9a8';
-      ctx.fillText(text, width * 0.5, mainY);
-    } else {
-      ctx.fillStyle = '#33060a';
-      ctx.fillText(text, width * 0.5 + 3, mainY + 4);
-      const textGrad = ctx.createLinearGradient(0, mainY - fontSize * 0.5, 0, mainY + fontSize * 0.5);
-      textGrad.addColorStop(0, '#fff5cd');
-      textGrad.addColorStop(0.5, '#ecc060');
-      textGrad.addColorStop(1, '#b67d22');
-      ctx.fillStyle = textGrad;
-      ctx.fillText(text, width * 0.5, mainY);
-    }
-
-    if (subtitle) {
-      ctx.font = `600 ${Math.round(fontSize * 0.34)}px "Cinzel", Georgia, serif`;
-      ctx.fillStyle = isEmissive ? '#ffd985' : '#f4d98b';
-      ctx.fillText(subtitle, width * 0.5, height * 0.78);
-    }
-  };
-
-  paint(colorC.ctx, false);
-  paint(emissiveC.ctx, true);
-
-  return {
-    colorMap: finalizeTexture(colorC.canvas, true),
-    emissiveMap: finalizeTexture(emissiveC.canvas, true),
-  };
-}
-
-/**
- * Generates crisp burgundy-red & warm-ivory harlequin diamond checkerboard for the giant gift box.
- */
-export function createHarlequinTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture {
-  const size = 256;
-  const { canvas, ctx } = createCanvas(size, size);
-  ctx.fillStyle = '#f4ede2';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.fillStyle = '#8e1a26';
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, 0);
-  ctx.lineTo(size, size * 0.5);
-  ctx.lineTo(size * 0.5, size);
-  ctx.lineTo(0, size * 0.5);
-  ctx.closePath();
-  ctx.fill();
-
-  // Subtle woven linen grain so the box feels like luxury gift wrap, not flat pixels
-  ctx.strokeStyle = 'rgba(70, 14, 18, 0.08)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  return finalizeTexture(canvas, true, repeatX, repeatY);
-}
-
-/**
- * Generates spiral diagonal red-and-cream candy cane texture for TubeGeometry.
- */
-export function createCandyCaneTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const { canvas, ctx } = createCanvas(size, size);
-  ctx.fillStyle = '#faf5ee';
-  ctx.fillRect(0, 0, size, size);
-
-  // Seamless 2-stripe diagonal tile (step=128 divides 256 cleanly) mapped with (5, 1) repeat
-  // so stripes wrap in classic crisp 45° barber-pole spirals along TubeGeometry's U length.
-  ctx.strokeStyle = '#b91b28';
-  ctx.lineWidth = 54;
-  for (let i = -size; i <= size * 2; i += 128) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i + size, size);
-    ctx.stroke();
-  }
-
-  // Thin crisp gold pinstripe flanking each red candy stripe
-  ctx.strokeStyle = 'rgba(232, 188, 92, 0.52)';
-  ctx.lineWidth = 5;
-  for (let i = -size; i <= size * 2; i += 128) {
-    ctx.beginPath();
-    ctx.moveTo(i + 29, 0);
-    ctx.lineTo(i + 29 + size, size);
-    ctx.stroke();
-  }
-
-  return finalizeTexture(canvas, true, 5, 1);
-}
-
-/**
- * Generates snow-dusted concentric plaza cobblestone texture for the music-box diorama top.
+ * Generates rich, tactile powdery winter snow PBR textures (albedo, micro-relief bump, and matte
+ * roughness with subtle ice-crystal flecks) for the music-box diorama snowfield.
  */
 export function createPlazaSnowTexture(): {
   readonly colorMap: THREE.CanvasTexture;
   readonly bumpMap: THREE.CanvasTexture;
+  readonly roughnessMap: THREE.CanvasTexture;
 } {
-  const size = 1024;
+  const size = 512;
   const colorC = createCanvas(size, size);
   const bumpC = createCanvas(size, size);
+  const roughC = createCanvas(size, size);
 
-  const cx = size * 0.5;
-  const cy = size * 0.5;
+  const colorImg = colorC.ctx.createImageData(size, size);
+  const bumpImg = bumpC.ctx.createImageData(size, size);
+  const roughImg = roughC.ctx.createImageData(size, size);
+  const cData = colorImg.data;
+  const bData = bumpImg.data;
+  const rData = roughImg.data;
 
-  // Color pass: frosty pale winter stone dusted with soft snow
-  const grad = colorC.ctx.createRadialGradient(cx, cy, 40, cx, cy, size * 0.5);
-  grad.addColorStop(0, '#eef4fa');
-  grad.addColorStop(0.55, '#dce6f0');
-  grad.addColorStop(0.86, '#cad7e5');
-  grad.addColorStop(1, '#eaf2fa');
-  colorC.ctx.fillStyle = grad;
-  colorC.ctx.fillRect(0, 0, size, size);
+  const invSize = 1 / size;
 
-  bumpC.ctx.fillStyle = '#909090';
-  bumpC.ctx.fillRect(0, 0, size, size);
+  for (let py = 0; py < size; py++) {
+    const ny = py * invSize - 0.5;
+    for (let px = 0; px < size; px++) {
+      const nx = px * invSize - 0.5;
+      const dist = Math.hypot(nx, ny) * 2.0; // 0 at center, 1 at rim
 
-  // Subtle concentric plaza tile rings echoing Hangzhou Kerry Centre plaza
-  for (let r = 80; r < size * 0.48; r += 48) {
-    colorC.ctx.strokeStyle = 'rgba(130, 152, 176, 0.28)';
-    colorC.ctx.lineWidth = 2.5;
-    colorC.ctx.beginPath();
-    colorC.ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    colorC.ctx.stroke();
+      // Wind-swept snowdrift undulations + medium pillowy clumps + fine powdery snow grain
+      const windPhase = nx * 9.5 + ny * 4.2 + fbm2(nx * 5.2 + 2.0, ny * 5.2 + 7.0) * 1.6;
+      const windRipple = 0.5 + 0.5 * Math.sin(windPhase * Math.PI);
+      const drift = fbm2(nx * 6.5 + 3.4, ny * 6.5 + 8.1);
+      const clump = valueNoise2(nx * 24.0 + 17.2, ny * 24.0 + 9.6);
+      const grain = hash2(px + 101, py + 307);
 
-    bumpC.ctx.strokeStyle = '#555555';
-    bumpC.ctx.lineWidth = 3;
-    bumpC.ctx.beginPath();
-    bumpC.ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    bumpC.ctx.stroke();
+      // Soft rim brightness pillowing where snow banks up against the brass collar
+      const rimPillow = Math.max(0, Math.min(1, (dist - 0.72) / 0.28));
+      const h = Math.max(
+        0,
+        Math.min(
+          1,
+          drift * 0.52 + windRipple * 0.18 + clump * 0.20 + grain * 0.10 + rimPillow * 0.08,
+        ),
+      );
 
-    const segments = Math.round((2 * Math.PI * r) / 52);
-    for (let s = 0; s < segments; s++) {
-      const a = (s / segments) * Math.PI * 2;
-      colorC.ctx.beginPath();
-      colorC.ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-      colorC.ctx.lineTo(cx + Math.cos(a) * (r + 48), cy + Math.sin(a) * (r + 48));
-      colorC.ctx.stroke();
+      // Albedo: crisp powdery white crests with cool glacier-blue shadowed troughs (never flat plastic)
+      const rCol = Math.round(196 + h * 52);
+      const gCol = Math.round(212 + h * 39);
+      const bCol = Math.round(230 + h * 24);
+
+      // Bump height: tactile snow ripples + crisp micro-grain
+      const bumpVal = Math.round(
+        Math.max(0, Math.min(255, (drift * 0.42 + windRipple * 0.22 + clump * 0.24 + grain * 0.12) * 255)),
+      );
+
+      // Roughness: predominantly matte powdery snow (0.85..0.96), with tiny scattered crystalline glints
+      const isIceFleck = grain > 0.986 && clump > 0.48;
+      const roughVal = isIceFleck
+        ? Math.round((0.28 + (1 - grain) * 8.0) * 255)
+        : Math.round((0.85 + (1 - h) * 0.11) * 255);
+
+      const idx = (py * size + px) * 4;
+      cData[idx] = rCol;
+      cData[idx + 1] = gCol;
+      cData[idx + 2] = bCol;
+      cData[idx + 3] = 255;
+
+      bData[idx] = bumpVal;
+      bData[idx + 1] = bumpVal;
+      bData[idx + 2] = bumpVal;
+      bData[idx + 3] = 255;
+
+      rData[idx] = roughVal;
+      rData[idx + 1] = roughVal;
+      rData[idx + 2] = roughVal;
+      rData[idx + 3] = 255;
     }
   }
 
-  // Soft painterly snow drifts brushed over tiles
-  for (let i = 0; i < 45; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const dist = Math.random() * size * 0.44;
-    const sx = cx + Math.cos(a) * dist;
-    const sy = cy + Math.sin(a) * dist;
-    const sr = 28 + Math.random() * 64;
-    const sg = colorC.ctx.createRadialGradient(sx, sy, 0, sx, sy, sr);
-    sg.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
-    sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    colorC.ctx.fillStyle = sg;
-    colorC.ctx.beginPath();
-    colorC.ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    colorC.ctx.fill();
-  }
+  colorC.ctx.putImageData(colorImg, 0, 0);
+  bumpC.ctx.putImageData(bumpImg, 0, 0);
+  roughC.ctx.putImageData(roughImg, 0, 0);
 
   return {
     colorMap: finalizeTexture(colorC.canvas, true),
     bumpMap: finalizeTexture(bumpC.canvas, false),
+    roughnessMap: finalizeTexture(roughC.canvas, false),
   };
-}
-
-/**
- * Generates fine procedural felt/plush micro-bump texture so teddy bears read as soft plush, not plastic.
- */
-export function createPlushBumpTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const { canvas, ctx } = createCanvas(size, size);
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = 110 + Math.floor(Math.random() * 68);
-    img.data[i] = v;
-    img.data[i + 1] = v;
-    img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return finalizeTexture(canvas, false, 4, 4);
 }
 
 /**
@@ -405,34 +168,5 @@ export function createSoftParticleSprite(): THREE.CanvasTexture {
   grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
-  return finalizeTexture(canvas, true);
-}
-
-/**
- * Generates antique brass front plaque ("NOËL 2026") for the wooden music-box base collar.
- */
-export function createPlinthPlaqueTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 128;
-  const { canvas, ctx } = createCanvas(w, h);
-
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#c69135');
-  grad.addColorStop(0.38, '#f6de94');
-  grad.addColorStop(0.68, '#d49d3e');
-  grad.addColorStop(1, '#8c5c16');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#5d380a';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(8, 8, w - 16, h - 16);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '700 44px "Cinzel", Georgia, serif';
-  ctx.fillStyle = '#4a2907';
-  ctx.fillText('NOËL · 2026', w * 0.5, h * 0.54);
-
   return finalizeTexture(canvas, true);
 }

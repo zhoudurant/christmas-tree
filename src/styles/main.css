@@ -89,85 +89,89 @@ body {
 }
 
 .loading-card {
-  width: min(290px, 84vw);
-  padding: 22px 22px 18px;
-  border-radius: 22px;
-  background: rgba(34, 21, 22, 0.84);
-  border: 1px solid rgba(242, 206, 130, 0.45);
-  box-shadow: 0 18px 42px rgba(5, 10, 22, 0.48);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  color: #f8f1e4;
+  gap: 14px;
 }
 
 .loading-icon {
-  font-size: 30px;
-  line-height: 1;
-}
-
-.loading-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.loading-track {
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-}
-
-.loading-bar {
-  width: 6%;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #e7a948 0%, #fff0bd 100%);
-  box-shadow: 0 0 12px rgba(255, 214, 118, 0.65);
-  transition: width 120ms linear;
-}
-
-.loading-percent {
-  font-size: 12px;
-  color: rgba(248, 232, 198, 0.82);
-  font-variant-numeric: tabular-nums;
-}
-
-/* === Subtle top-left 3D orbit badge === */
-.orbit-hint {
-  position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
-  z-index: 20;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(24, 35, 56, 0.34);
-  color: rgba(248, 244, 236, 0.92);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  pointer-events: none;
-  transition: opacity 420ms ease, transform 420ms ease;
-}
-
-.orbit-hint.is-hidden {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
-.orbit-icon {
-  font-size: 14px;
+  justify-content: center;
   line-height: 1;
+  filter: drop-shadow(0 0 18px rgba(255, 224, 130, 0.36));
+  animation: loadingTreePulse 1.8s ease-in-out infinite;
+}
+
+@keyframes loadingTreePulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.loading-retry-btn {
+  margin-top: 4px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 150, 0.72);
+  background: linear-gradient(135deg, rgba(168, 42, 48, 0.92), rgba(118, 22, 29, 0.96));
+  color: #fff6e4;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 150ms ease, filter 150ms ease;
+}
+
+.loading-retry-btn:hover {
+  filter: brightness(1.1);
+}
+
+.loading-retry-btn:active {
+  transform: scale(0.96);
+}
+
+.loading-retry-btn[hidden] {
+  display: none;
+}
+
+/* === Giant Approaching & Spinning Snowflake Reset Overlay === */
+.snow-reset-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.snow-reset-overlay.is-active {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.snow-reset-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #ffffff 0%,
+    #f2f8ff 46%,
+    #dceeff 82%,
+    #cbe4ff 100%
+  );
+  opacity: 0;
+  will-change: opacity;
 }
 
 /* === Top-right translucent utility buttons === */
@@ -220,9 +224,50 @@ body {
   opacity: 0.85;
 }
 
+.pill-btn.icon-only-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
 .pill-icon {
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
+}
+
+.pill-icon svg {
+  display: block;
+}
+
+#muteBtn .icon-sound-off {
+  display: none;
+}
+
+#muteBtn.is-muted .icon-sound-on,
+#muteBtn[aria-pressed='true'] .icon-sound-on {
+  display: none;
+}
+
+#muteBtn.is-muted .icon-sound-off,
+#muteBtn[aria-pressed='true'] .icon-sound-off {
+  display: block;
+}
+
+.pill-btn.is-resnowing .pill-icon {
+  display: inline-block;
+  animation: snowIconSpin 2.4s linear infinite;
+}
+
+@keyframes snowIconSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* === Bottom Music-Box Slider Control Dock === */
@@ -242,69 +287,17 @@ body {
   pointer-events: none;
 }
 
-.status-strip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 5px 14px 5px 6px;
-  border-radius: 999px;
-  background: rgba(20, 29, 46, 0.58);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 4px 14px rgba(6, 12, 24, 0.25);
-  flex-wrap: wrap;
-  text-align: center;
-}
-
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #f8f2e4;
-  background: linear-gradient(135deg, rgba(139, 28, 39, 0.88), rgba(92, 16, 25, 0.92));
-  border: 1px solid rgba(245, 216, 139, 0.48);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
-  transition: background 280ms ease, color 280ms ease, border-color 280ms ease;
-}
-
-.app-shell[data-phase='snow_covered'] .status-badge,
-.app-shell[data-phase='shaking_snow'] .status-badge {
-  background: linear-gradient(135deg, rgba(58, 86, 118, 0.85), rgba(37, 57, 83, 0.92));
-  border-color: rgba(226, 240, 255, 0.52);
-}
-
-.app-shell[data-phase='lit_complete'] .status-badge {
-  background: linear-gradient(135deg, rgba(198, 141, 44, 0.95), rgba(145, 34, 38, 0.95));
-  border-color: rgba(255, 234, 168, 0.85);
-  box-shadow: 0 0 16px rgba(255, 206, 108, 0.5);
-}
-
-.status-hint {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: rgba(248, 243, 232, 0.96);
-  text-shadow: 0 1px 6px rgba(6, 12, 26, 0.55);
-}
-
 .slider-shell {
   width: 100%;
-  padding: 12px 16px 11px;
-  border-radius: 22px;
-  background: linear-gradient(180deg, rgba(58, 30, 24, 0.84) 0%, rgba(33, 16, 14, 0.92) 100%);
-  border: 1.5px solid rgba(235, 198, 120, 0.5);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(14, 24, 44, 0.54);
+  border: 1px solid rgba(235, 202, 132, 0.36);
   box-shadow:
-    0 12px 28px rgba(8, 14, 28, 0.36),
-    inset 0 1px 0 rgba(255, 236, 184, 0.32),
-    inset 0 -3px 10px rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+    0 10px 26px rgba(4, 10, 22, 0.34),
+    inset 0 1px 0 rgba(255, 240, 206, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   pointer-events: auto;
 }
 
@@ -332,13 +325,13 @@ body {
 .slider-groove {
   position: relative;
   width: 100%;
-  height: 16px;
+  height: 12px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #1b0d0e 0%, #341819 100%);
-  border: 1px solid rgba(227, 189, 108, 0.42);
+  background: rgba(8, 14, 28, 0.56);
+  border: 1px solid rgba(235, 202, 132, 0.28);
   box-shadow:
-    inset 0 3px 8px rgba(0, 0, 0, 0.65),
-    0 1px 0 rgba(255, 228, 163, 0.22);
+    inset 0 2px 6px rgba(0, 0, 0, 0.5),
+    0 1px 0 rgba(255, 236, 196, 0.12);
   overflow: hidden;
 }
 
@@ -451,62 +444,7 @@ body {
   text-shadow: 0 0 8px rgba(255, 220, 122, calc(0.25 + var(--light) * 0.85));
 }
 
-.stage-meters {
-  margin-top: 8px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.meter-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.meter-label {
-  flex-shrink: 0;
-  font-size: 11px;
-  letter-spacing: 0.03em;
-  color: rgba(244, 233, 212, 0.78);
-}
-
-.meter-bar {
-  position: relative;
-  flex: 1;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-}
-
-.meter-bar i {
-  display: block;
-  width: 0%;
-  height: 100%;
-  border-radius: inherit;
-  transition: width 90ms linear;
-}
-
-#snowMeterFill {
-  background: linear-gradient(90deg, #b8dcff 0%, #eef7ff 100%);
-  box-shadow: 0 0 8px rgba(196, 229, 255, 0.55);
-}
-
-#lightMeterFill {
-  background: linear-gradient(90deg, #f3a63b 0%, #ffe699 100%);
-  box-shadow: 0 0 10px rgba(255, 211, 108, 0.72);
-}
-
 @media (max-width: 520px) {
-  .orbit-hint {
-    top: max(10px, env(safe-area-inset-top));
-    left: max(10px, env(safe-area-inset-left));
-    height: 30px;
-    padding: 0 9px;
-    font-size: 11px;
-  }
-
   .top-controls {
     top: max(10px, env(safe-area-inset-top));
     right: max(10px, env(safe-area-inset-right));
@@ -514,9 +452,20 @@ body {
   }
 
   .pill-btn {
-    height: 30px;
+    height: 32px;
     padding: 0 9px;
     font-size: 11.5px;
+  }
+
+  .pill-btn.icon-only-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+
+  .pill-icon svg {
+    width: 15px;
+    height: 15px;
   }
 
   .control-dock {
@@ -524,21 +473,17 @@ body {
     gap: 6px;
   }
 
-  .status-hint {
-    font-size: 12px;
-  }
-
   .slider-shell {
-    padding: 10px 14px 9px;
-    border-radius: 18px;
+    padding: 6px 12px;
+    border-radius: 999px;
   }
 
   .slider-track {
-    height: 42px;
+    height: 40px;
   }
 
   .slider-knob {
-    width: 40px;
-    height: 40px;
+    width: 38px;
+    height: 38px;
   }
 }

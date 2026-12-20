@@ -34,8 +34,8 @@ export const SNOW_PATCH_SPECS: readonly SnowPatchSpec[] = [
 export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   minShakeSpeed: 0.55,
   minReversalTravel: 0.14,
-  speedWeight: 0.85,
-  reversalBonus: 0.42,
+  speedWeight: 0.96,
+  reversalBonus: 0.28,
   snowClearEnergy: 9.2,
   lightChargeEnergy: 9.4,
   stageTransitionBeat: 0.28,
@@ -100,8 +100,39 @@ function computeSkyNightProgress(snowClearedFraction: number, lightCharge: numbe
 }
 
 export function createInitialState(): TreeSimulationState {
+  return createStateAtProgress(1, 0, 0);
+}
+
+/**
+ * Builds a coherent simulation snapshot at arbitrary snowRemaining (0..1) and lightCharge (0..1),
+ * used for smooth snowfall re-accumulation transitions without snapping or breaking continuity.
+ */
+export function createStateAtProgress(
+  rawSnowRemaining: number,
+  rawLightCharge: number,
+  elapsedTime: number,
+  config: PhysicsConfig = DEFAULT_PHYSICS_CONFIG,
+): TreeSimulationState {
+  const snowRemaining = clamp(rawSnowRemaining, 0, 1);
+  const snowClearedFraction = 1 - snowRemaining;
+  const lightCharge = clamp(rawLightCharge, 0, 1);
+  const snowEnergy = snowClearedFraction * config.snowClearEnergy;
+  const lightEnergy = lightCharge * config.lightChargeEnergy;
+  const lights = computeLightGroups(lightCharge);
+
+  let phase: TreePhase;
+  if (lightCharge >= 1) {
+    phase = 'lit_complete';
+  } else if (snowRemaining <= 0) {
+    phase = 'charging_lights';
+  } else if (snowEnergy > 0.01) {
+    phase = 'shaking_snow';
+  } else {
+    phase = 'snow_covered';
+  }
+
   return {
-    phase: 'snow_covered',
+    phase,
     wasDragging: false,
     sliderPos: 0,
     sliderVelocity: 0,
@@ -110,21 +141,16 @@ export function createInitialState(): TreeSimulationState {
     swayAngle: 0,
     swayVelocity: 0,
     bearSwayAngle: 0,
-    snowEnergy: 0,
-    snowRemaining: 1,
+    snowEnergy,
+    snowRemaining,
     transitionCooldown: 0,
-    lightEnergy: 0,
-    lightCharge: 0,
-    lights: {
-      garland: 0,
-      marquee: 0,
-      pavilion: 0,
-      star: 0,
-    },
-    skyNightProgress: 0,
-    snowPatches: computeSnowPatches(0),
+    lightEnergy,
+    lightCharge,
+    lights,
+    skyNightProgress: computeSkyNightProgress(snowClearedFraction, lightCharge),
+    snowPatches: computeSnowPatches(snowClearedFraction),
     shakeActivity: 0,
-    elapsedTime: 0,
+    elapsedTime,
     triggeredMilestones: [],
   };
 }
@@ -251,14 +277,14 @@ export function stepSimulation(
       const newPatch = snowPatches[i];
       if (!spec || !oldPatch || !newPatch) continue;
       const deltaCover = oldPatch.cover - newPatch.cover;
-      if (deltaCover > 0.008) {
+      if (deltaCover > 0.002) {
         events.push({
           kind: 'snow_burst',
           patchId: spec.id,
           x: spec.x,
           y: spec.y,
           spreadWidth: spec.width,
-          intensity: clamp(deltaCover * 16 + (didReverse ? 0.35 : 0), 0.15, 1),
+          intensity: clamp(deltaCover * 18 + (didReverse ? 0.22 : 0), 0.14, 1),
           lateralVelocity,
         });
       }
