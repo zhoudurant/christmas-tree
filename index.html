@@ -59,6 +59,19 @@
         <div class="snow-reset-veil" id="snowResetVeil"></div>
       </div>
 
+      <!-- Minimalist tap-to-enter overlay so iOS Safari unlocks Web Audio cleanly before sliding -->
+      <button
+        type="button"
+        class="entry-gate is-hidden"
+        id="entryGate"
+        aria-label="轻触开启圣诞夜音乐与互动"
+      >
+        <span class="entry-gate-pill">
+          <span class="entry-gate-spark" aria-hidden="true">✦</span>
+          <span class="entry-gate-label">轻触开启圣诞夜</span>
+        </span>
+      </button>
+
       <!-- Top-right translucent icon-only utility buttons -->
       <header class="top-controls" aria-label="场景控制">
         <button

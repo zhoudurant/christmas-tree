@@ -69,6 +69,7 @@ export class HolidaySoundEngine {
   private silentPulsePlayed = false;
   private iosSessionUnlocked = false;
   private iosSessionPending = false;
+  private readonly stateListeners = new Set<() => void>();
   private muted = false;
   private pageHidden = false;
   private lastSnowSoundAt = 0;
@@ -76,9 +77,13 @@ export class HolidaySoundEngine {
 
   constructor() {
     enablePlaybackAudioSession();
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-    const maxTouch = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0;
-    this.needsIosSessionKick = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && maxTouch > 1);
+    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithAudioSession) : null;
+    const hasNativeAudioSession = Boolean(nav?.audioSession);
+    const ua = nav ? nav.userAgent : '';
+    const maxTouch = nav ? nav.maxTouchPoints : 0;
+    const isIos = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && maxTouch > 1);
+    // Only need the legacy silent <audio> probe on older iOS lacking navigator.audioSession
+    this.needsIosSessionKick = isIos && !hasNativeAudioSession;
     if (this.needsIosSessionKick && typeof Audio !== 'undefined') {
       const probe = new Audio(SILENT_WAV_DATA_URI);
       probe.setAttribute('playsinline', '');
@@ -86,6 +91,16 @@ export class HolidaySoundEngine {
       this.iosSessionAudio = probe;
     } else {
       this.iosSessionUnlocked = true;
+    }
+  }
+
+  public onStateChange(listener: () => void): void {
+    this.stateListeners.add(listener);
+  }
+
+  private notifyStateChange(): void {
+    for (const listener of this.stateListeners) {
+      listener();
     }
   }
 
@@ -132,6 +147,7 @@ export class HolidaySoundEngine {
     if (!nextMuted && !this.pageHidden) {
       this.unlock();
     }
+    this.notifyStateChange();
   }
 
   public setPageHidden(hidden: boolean): void {
@@ -180,7 +196,7 @@ export class HolidaySoundEngine {
     const resumePromise =
       ctx.state !== 'running'
         ? ctx.resume().catch(() => {
-            // Will retry on next qualifying gesture
+            // Will retry on next qualifying tap/click
           })
         : null;
 
@@ -195,7 +211,7 @@ export class HolidaySoundEngine {
       this.ensureBgmPlaying(ctx);
     }
 
-    // 4. Kick preloaded silent HTMLAudioElement once to lock in the iOS playback channel
+    // 4. Kick preloaded silent HTMLAudioElement once on older iOS lacking navigator.audioSession
     this.kickIosAudioSessionOnce();
 
     // 5. If BGM isn't decoded yet, decode and start as soon as context is running
@@ -212,9 +228,13 @@ export class HolidaySoundEngine {
     };
 
     if (resumePromise) {
-      void resumePromise.then(() => ensureStarted());
+      void resumePromise.then(() => {
+        ensureStarted();
+        this.notifyStateChange();
+      });
     } else {
       ensureStarted();
+      this.notifyStateChange();
     }
   }
 
@@ -309,7 +329,7 @@ export class HolidaySoundEngine {
             this.iosSessionPending = false;
           })
           .catch(() => {
-            // Allow retry on subsequent qualifying gestures (e.g. touchend / pointerup / click)
+            // Allow retry on subsequent qualifying gestures (e.g. click)
             this.iosSessionPending = false;
           });
       } else {
@@ -445,6 +465,7 @@ export class HolidaySoundEngine {
           }
           this.syncBgmGain(0.45);
         }
+        this.notifyStateChange();
       });
       return ctx;
     } catch {

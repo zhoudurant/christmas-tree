@@ -6,7 +6,7 @@ export interface SliderSample {
 export class TactileSliderControl {
   private readonly trackEl: HTMLElement;
   private readonly knobEl: HTMLElement;
-  private readonly onFirstInteract: () => void;
+  private readonly onInteract: () => void;
 
   private position = 0;
   private targetKeyboardPos = 0;
@@ -23,11 +23,11 @@ export class TactileSliderControl {
   constructor(
     trackEl: HTMLElement,
     knobEl: HTMLElement,
-    onFirstInteract: () => void,
+    onInteract: () => void,
   ) {
     this.trackEl = trackEl;
     this.knobEl = knobEl;
-    this.onFirstInteract = onFirstInteract;
+    this.onInteract = onInteract;
     this.bindEvents();
     this.renderKnob();
   }
@@ -78,7 +78,7 @@ export class TactileSliderControl {
       this.hasInteracted = true;
       this.knobEl.classList.remove('is-idle');
     }
-    this.onFirstInteract();
+    this.onInteract();
   }
 
   private refreshTrackMetrics(): void {
@@ -111,22 +111,6 @@ export class TactileSliderControl {
   }
 
   private bindEvents(): void {
-    this.trackEl.addEventListener(
-      'touchstart',
-      () => {
-        this.onFirstInteract();
-      },
-      { passive: true },
-    );
-
-    this.trackEl.addEventListener(
-      'touchend',
-      () => {
-        this.onFirstInteract();
-      },
-      { passive: true },
-    );
-
     this.trackEl.addEventListener('pointerdown', (e: PointerEvent) => {
       if (e.pointerType === 'mouse') {
         e.preventDefault();
@@ -157,7 +141,7 @@ export class TactileSliderControl {
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
       this.isDragging = false;
       this.activePointerId = null;
-      this.onFirstInteract();
+      this.onInteract();
       try {
         if (this.trackEl.hasPointerCapture(e.pointerId)) {
           this.trackEl.releasePointerCapture(e.pointerId);

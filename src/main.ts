@@ -23,6 +23,7 @@ async function bootstrap(): Promise<void> {
   const webglStage = requireElement<HTMLElement>('webglStage');
   const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
+  const entryGate = requireElement<HTMLButtonElement>('entryGate');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
@@ -79,10 +80,43 @@ async function bootstrap(): Promise<void> {
 
   const sound = new HolidaySoundEngine();
   sound.preloadBgm();
-  const unlockAudioFromGesture = (e: Event): void => {
-    // Let muteBtn's own click handler decide whether to unlock or mute without double-toggling
-    if (e.target instanceof Node && muteBtn.contains(e.target)) return;
+  const skipEntryGate = angleParam !== null || focusParam !== null;
+  let entryGateDismissed = skipEntryGate;
+
+  const syncMuteButton = (): void => {
+    const active = sound.isAudioActive();
+    const showMuted = sound.isMuted() || !active;
+    muteBtn.setAttribute('aria-pressed', String(showMuted));
+    muteBtn.classList.toggle('is-muted', showMuted);
+    muteBtn.setAttribute(
+      'aria-label',
+      showMuted ? '声音未开启，点击开启音效' : '音效已开，点击静音',
+    );
+  };
+  sound.onStateChange(syncMuteButton);
+  syncMuteButton();
+
+  const dismissEntryGate = (): void => {
+    if (entryGateDismissed) return;
+    entryGateDismissed = true;
+    sound.setMuted(false);
     sound.unlock();
+    entryGate.classList.add('is-hidden');
+    syncMuteButton();
+  };
+
+  entryGate.addEventListener('click', dismissEntryGate);
+
+  const unlockAudioFromGesture = (e: Event): void => {
+    // Let muteBtn and entryGate handle their own click behavior without double-toggling
+    if (
+      e.target instanceof Node &&
+      (muteBtn.contains(e.target) || entryGate.contains(e.target))
+    ) {
+      return;
+    }
+    sound.unlock();
+    syncMuteButton();
   };
   // Cover all qualifying iOS Safari & desktop user-activation gestures
   for (const evtName of ['pointerdown', 'touchstart', 'touchend', 'pointerup', 'click', 'keydown'] as const) {
@@ -90,6 +124,7 @@ async function bootstrap(): Promise<void> {
   }
   const slider = new TactileSliderControl(sliderTrack, sliderKnob, () => {
     sound.unlock();
+    syncMuteButton();
   });
 
   const sliderShellStyle = (sliderTrack.parentElement ?? document.documentElement).style;
@@ -174,23 +209,14 @@ async function bootstrap(): Promise<void> {
   };
 
   muteBtn.addEventListener('click', () => {
-    // If Safari kept audio locked during an initial drag while the icon still shows unmuted,
-    // a single tap unlocks and starts playback immediately instead of toggling to muted first.
-    if (!sound.isMuted() && !sound.isAudioActive()) {
+    // If audio is not active yet (either muted or blocked by Safari), a single tap unlocks & turns sound on
+    if (!sound.isAudioActive()) {
+      sound.setMuted(false);
       sound.unlock();
-      muteBtn.setAttribute('aria-pressed', 'false');
-      muteBtn.classList.remove('is-muted');
-      muteBtn.setAttribute('aria-label', '音效已开，点击静音');
-      return;
+    } else {
+      sound.setMuted(true);
     }
-    const nextMuted = !sound.isMuted();
-    sound.setMuted(nextMuted);
-    muteBtn.setAttribute('aria-pressed', String(nextMuted));
-    muteBtn.classList.toggle('is-muted', nextMuted);
-    muteBtn.setAttribute('aria-label', nextMuted ? '已静音，点击开启音效' : '音效已开，点击静音');
-    if (!nextMuted) {
-      sound.unlock();
-    }
+    syncMuteButton();
   });
 
   let snowWipeActive = false;
@@ -351,6 +377,9 @@ async function bootstrap(): Promise<void> {
       syncDomHud(state);
       window.setTimeout(() => {
         loadingOverlay.classList.add('is-hidden');
+        if (!entryGateDismissed) {
+          entryGate.classList.remove('is-hidden');
+        }
       }, 160);
     } catch (err) {
       loadingRetryBtn.hidden = false;
