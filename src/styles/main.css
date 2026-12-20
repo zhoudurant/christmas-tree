@@ -544,15 +544,26 @@ body {
 
 .slider-arrows {
   position: absolute;
-  inset: 0 10px;
+  inset: 0 11px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
-  color: rgba(248, 224, 165, 0.56);
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1;
+  color: rgba(248, 224, 165, 0.62);
+}
+
+.slider-arrows .arrow-left,
+.slider-arrows .arrow-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.slider-arrows svg {
+  display: block;
+  width: 8px;
+  height: 8px;
 }
 
 .slider-knob {
