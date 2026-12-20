@@ -2,6 +2,51 @@ import type { SimulationEvent } from '../engine/types';
 
 const BGM_URL = './audio/bgm-christmas-loop.m4a';
 const BGM_TARGET_VOLUME = 0.42;
+// Tiny valid 1-sample silent PCM WAV used once on iOS Safari gestures to promote the audio session to playback
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+interface NavigatorWithAudioSession extends Navigator {
+  audioSession?: {
+    type: 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+  };
+}
+
+function enablePlaybackAudioSession(): void {
+  const nav = navigator as NavigatorWithAudioSession;
+  if (!nav.audioSession) return;
+  try {
+    if (nav.audioSession.type !== 'playback') {
+      nav.audioSession.type = 'playback';
+    }
+  } catch {
+    // Ignore unsupported audioSession transitions
+  }
+}
+
+function decodeAudioBufferCompat(ctx: AudioContext, raw: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise<AudioBuffer>((resolve, reject) => {
+    let settled = false;
+    const done = (buf: AudioBuffer): void => {
+      if (settled) return;
+      settled = true;
+      resolve(buf);
+    };
+    const fail = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    try {
+      const maybePromise = ctx.decodeAudioData(raw, done, fail);
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(done, fail);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  });
+}
 
 /**
  * Holiday Web Audio soundscape:
@@ -9,7 +54,7 @@ const BGM_TARGET_VOLUME = 0.42;
  * - Soft filtered snow-rustle when shaking off snow
  * - Delicate celesta / music-box chimes as each lighting circuit awakens
  * - Warm harmonic arpeggio when full illumination completes
- * Unlocks automatically on first user gesture.
+ * Unlocks reliably on iOS Safari (including when the physical Silent Switch is on).
  */
 export class HolidaySoundEngine {
   private ctx: AudioContext | null = null;
@@ -19,16 +64,32 @@ export class HolidaySoundEngine {
   private bgmDecoding = false;
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmGain: GainNode | null = null;
+  private fallbackAudio: HTMLAudioElement | null = null;
+  private silentPulsePlayed = false;
+  private iosSessionKicked = false;
   private muted = false;
   private pageHidden = false;
   private lastSnowSoundAt = 0;
   private lastSparkleSoundAt = 0;
 
+  constructor() {
+    enablePlaybackAudioSession();
+  }
+
   public preloadBgm(): void {
     if (!this.bgmRawPromise) {
       this.bgmRawPromise = fetch(BGM_URL)
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .catch(() => null);
+        .then((res) => {
+          if (!res.ok) {
+            this.bgmRawPromise = null;
+            return null;
+          }
+          return res.arrayBuffer();
+        })
+        .catch(() => {
+          this.bgmRawPromise = null;
+          return null;
+        });
     }
   }
 
@@ -39,6 +100,7 @@ export class HolidaySoundEngine {
   public setMuted(nextMuted: boolean): void {
     this.muted = nextMuted;
     this.syncBgmGain(0.35);
+    this.syncFallbackAudio();
     if (!nextMuted && !this.pageHidden) {
       this.unlock();
     }
@@ -46,13 +108,15 @@ export class HolidaySoundEngine {
 
   public setPageHidden(hidden: boolean): void {
     this.pageHidden = hidden;
+    this.syncFallbackAudio();
     if (!this.ctx) return;
     if (hidden) {
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
     } else if (!this.muted) {
-      if (this.ctx.state === 'suspended') {
+      enablePlaybackAudioSession();
+      if (this.ctx.state !== 'running') {
         void this.ctx.resume().catch(() => {});
       }
       this.syncBgmGain(0.35);
@@ -62,8 +126,30 @@ export class HolidaySoundEngine {
   public unlock(): void {
     this.preloadBgm();
     if (this.muted || this.pageHidden) return;
+
+    // Fast path when already unlocked and BGM is actively playing
+    if (this.ctx && this.ctx.state === 'running' && (this.bgmSource || this.fallbackAudio)) {
+      this.syncFallbackAudio();
+      return;
+    }
+
+    // Promote Safari audio session to playback BEFORE creating/resuming AudioContext
+    // so audio plays even when the iPhone hardware Silent Switch is toggled on.
+    enablePlaybackAudioSession();
+    this.kickIosAudioSessionOnce();
+
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx) {
+      this.startFallbackAudio();
+      return;
+    }
+
+    // Play a synchronous 1-sample silent Web Audio pulse inside the direct user gesture
+    // to reliably unlock iOS Safari AudioContext hardware output.
+    if (!this.silentPulsePlayed || ctx.state !== 'running') {
+      this.playSilentUnlockPulse(ctx);
+      this.silentPulsePlayed = true;
+    }
 
     const startOrResume = (): void => {
       if (this.muted || this.pageHidden) return;
@@ -74,12 +160,13 @@ export class HolidaySoundEngine {
       }
     };
 
-    if (ctx.state === 'suspended') {
+    // Handle both 'suspended' and iOS WebKit's non-standard 'interrupted' state
+    if (ctx.state !== 'running') {
       void ctx
         .resume()
         .then(() => startOrResume())
         .catch(() => {
-          // Ignore autoplay rejection until next direct user gesture
+          // Ignore autoplay rejection until next direct user gesture (e.g. touchend/click)
         });
     } else {
       startOrResume();
@@ -138,6 +225,63 @@ export class HolidaySoundEngine {
     }
   }
 
+  private kickIosAudioSessionOnce(): void {
+    if (this.iosSessionKicked) return;
+    this.iosSessionKicked = true;
+    try {
+      const probe = new Audio(SILENT_WAV_DATA_URI);
+      probe.setAttribute('playsinline', '');
+      probe.preload = 'auto';
+      const playPromise = probe.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          // Allow retry on a subsequent qualifying gesture (e.g. touchend/click)
+          this.iosSessionKicked = false;
+        });
+      }
+    } catch {
+      this.iosSessionKicked = false;
+    }
+  }
+
+  private playSilentUnlockPulse(ctx: AudioContext): void {
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore if context cannot start a node yet
+    }
+  }
+
+  private startFallbackAudio(): void {
+    if (this.muted || this.pageHidden) return;
+    if (!this.fallbackAudio) {
+      const el = new Audio(BGM_URL);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = BGM_TARGET_VOLUME;
+      el.setAttribute('playsinline', '');
+      this.fallbackAudio = el;
+    }
+    if (this.fallbackAudio.paused) {
+      void this.fallbackAudio.play().catch(() => {
+        // Retry on next gesture
+      });
+    }
+  }
+
+  private syncFallbackAudio(): void {
+    if (!this.fallbackAudio) return;
+    if (this.muted || this.pageHidden) {
+      this.fallbackAudio.pause();
+    } else if (this.fallbackAudio.paused) {
+      void this.fallbackAudio.play().catch(() => {});
+    }
+  }
+
   private async decodeAndStartBgm(ctx: AudioContext): Promise<void> {
     if (this.bgmBuffer || this.bgmDecoding) return;
     this.bgmDecoding = true;
@@ -146,13 +290,14 @@ export class HolidaySoundEngine {
       const raw = await this.bgmRawPromise;
       if (!raw) return;
       // Copy buffer so decodeAudioData can safely detach its ArrayBuffer
-      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      const decoded = await decodeAudioBufferCompat(ctx, raw.slice(0));
       this.bgmBuffer = decoded;
       if (!this.muted && !this.pageHidden && ctx.state === 'running') {
         this.ensureBgmPlaying(ctx);
       }
     } catch {
-      // Ignore decode failure so interactive SFX remain unaffected
+      // Fallback to native HTMLAudioElement if Web Audio decoding fails on a specific mobile browser
+      this.startFallbackAudio();
     } finally {
       this.bgmDecoding = false;
     }
@@ -210,9 +355,20 @@ export class HolidaySoundEngine {
     if (!AudioCtor) return null;
 
     try {
+      enablePlaybackAudioSession();
       const ctx = new AudioCtor();
       this.ctx = ctx;
       this.noiseBuffer = this.createSnowNoiseBuffer(ctx);
+      ctx.addEventListener('statechange', () => {
+        if (ctx.state === 'running' && !this.muted && !this.pageHidden) {
+          if (this.bgmBuffer) {
+            this.ensureBgmPlaying(ctx);
+          } else {
+            void this.decodeAndStartBgm(ctx);
+          }
+          this.syncBgmGain(0.45);
+        }
+      });
       return ctx;
     } catch {
       return null;

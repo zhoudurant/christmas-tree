@@ -79,10 +79,13 @@ async function bootstrap(): Promise<void> {
 
   const sound = new HolidaySoundEngine();
   sound.preloadBgm();
-  const unlockAudioOnce = (): void => {
+  const unlockAudioFromGesture = (): void => {
     sound.unlock();
   };
-  webglStage.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+  // iOS Safari requires qualifying gesture events (touchend / click / pointerup) rather than pointerdown alone
+  for (const evtName of ['touchstart', 'touchend', 'pointerup', 'click', 'keydown'] as const) {
+    window.addEventListener(evtName, unlockAudioFromGesture, { capture: true, passive: true });
+  }
   const slider = new TactileSliderControl(sliderTrack, sliderKnob, () => {
     sound.unlock();
   });
