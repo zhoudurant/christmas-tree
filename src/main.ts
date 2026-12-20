@@ -18,12 +18,14 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+type LoadingOverlayState = 'loading' | 'ready' | 'error';
+
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLElement>('appShell');
   const webglStage = requireElement<HTMLElement>('webglStage');
   const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
+  const loadingEnterBtn = requireElement<HTMLButtonElement>('loadingEnterBtn');
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
-  const entryGate = requireElement<HTMLButtonElement>('entryGate');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
@@ -36,8 +38,72 @@ async function bootstrap(): Promise<void> {
   // Use desktop high-fidelity models & rendering on all devices by default (keep ?tier=mobile for comparison)
   const isMobileTier = tierParam === 'mobile';
   appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
+  appShell.dataset.entered = 'false';
+
+  const angleParam = urlParams.get('angle');
+  const focusParam = urlParams.get('focus');
+  const skipEntryOverlay = angleParam !== null || focusParam !== null;
 
   let isModelReady = false;
+  let isContextLost = false;
+  let hasEntered = false;
+  let loadingState: LoadingOverlayState = 'loading';
+  let readyTimerId: number | null = null;
+
+  const clearReadyTimer = (): void => {
+    if (readyTimerId !== null) {
+      window.clearTimeout(readyTimerId);
+      readyTimerId = null;
+    }
+  };
+
+  const setLoadingOverlayState = (nextState: LoadingOverlayState): void => {
+    loadingState = nextState;
+    loadingOverlay.dataset.state = nextState;
+
+    const isReady = nextState === 'ready';
+    const isError = nextState === 'error';
+
+    loadingEnterBtn.disabled = !isReady;
+    loadingEnterBtn.tabIndex = isReady ? 0 : -1;
+    loadingEnterBtn.setAttribute('aria-hidden', String(!isReady));
+
+    loadingRetryBtn.hidden = !isError;
+    loadingRetryBtn.disabled = !isError;
+
+    if (isReady) {
+      loadingOverlay.setAttribute('aria-label', '已加载完成，轻触开启圣诞夜');
+    } else if (isError) {
+      loadingOverlay.setAttribute('aria-label', '加载失败，请点击重新加载');
+    } else {
+      loadingOverlay.setAttribute('aria-label', '加载中');
+    }
+  };
+
+  const showLoadingOverlay = (nextState: LoadingOverlayState): void => {
+    setLoadingOverlayState(nextState);
+    loadingOverlay.classList.remove('is-hidden');
+    loadingOverlay.removeAttribute('aria-hidden');
+  };
+
+  const hideLoadingOverlay = (): void => {
+    if (
+      document.activeElement instanceof HTMLElement &&
+      loadingOverlay.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+    loadingOverlay.classList.add('is-hidden');
+    loadingOverlay.setAttribute('aria-hidden', 'true');
+    loadingEnterBtn.disabled = true;
+    loadingEnterBtn.tabIndex = -1;
+    loadingEnterBtn.setAttribute('aria-hidden', 'true');
+    loadingRetryBtn.hidden = true;
+    loadingRetryBtn.disabled = true;
+  };
+
+  setLoadingOverlayState('loading');
+
   let stage: ChristmasTree3DStage;
   try {
     stage = new ChristmasTree3DStage(
@@ -45,17 +111,25 @@ async function bootstrap(): Promise<void> {
       () => {},
       isMobileTier,
       (lost) => {
+        isContextLost = lost;
         if (lost) {
-          loadingRetryBtn.hidden = true;
-          loadingOverlay.classList.remove('is-hidden');
+          clearReadyTimer();
+          // Always revert to pure loading state on WebGL context loss; never re-prompt entry if already entered
+          showLoadingOverlay('loading');
         } else if (isModelReady) {
           stage.render(0, state);
-          loadingOverlay.classList.add('is-hidden');
+          if (hasEntered || skipEntryOverlay) {
+            hasEntered = true;
+            appShell.dataset.entered = 'true';
+            hideLoadingOverlay();
+          } else {
+            showLoadingOverlay('ready');
+          }
         }
       },
     );
   } catch (err) {
-    loadingOverlay.classList.add('is-hidden');
+    hideLoadingOverlay();
     const fallback = document.createElement('div');
     fallback.className = 'webgl-fallback';
     fallback.textContent =
@@ -66,22 +140,18 @@ async function bootstrap(): Promise<void> {
   }
 
   // Optional URL params (?angle=32, ?focus=giant-bear | arch-bear) for deterministic inspection
-  const angleParam = urlParams.get('angle');
   if (angleParam !== null) {
     const parsed = Number(angleParam);
     if (Number.isFinite(parsed)) {
       stage.setCameraOrbitDeg(parsed, 5, true);
     }
   }
-  const focusParam = urlParams.get('focus');
   if (focusParam === 'giant-bear' || focusParam === 'arch-bear') {
     stage.setCameraFocusPreset(focusParam);
   }
 
   const sound = new HolidaySoundEngine();
   sound.preloadBgm();
-  const skipEntryGate = angleParam !== null || focusParam !== null;
-  let entryGateDismissed = skipEntryGate;
 
   const syncMuteButton = (): void => {
     const active = sound.isAudioActive();
@@ -96,22 +166,36 @@ async function bootstrap(): Promise<void> {
   sound.onStateChange(syncMuteButton);
   syncMuteButton();
 
-  const dismissEntryGate = (): void => {
-    if (entryGateDismissed) return;
-    entryGateDismissed = true;
+  const enterExperience = (): void => {
+    if (hasEntered || loadingState !== 'ready' || !isModelReady) return;
+    // Critical iOS Safari unlock timing: execute synchronously inside direct click handler
     sound.setMuted(false);
     sound.unlock();
-    entryGate.classList.add('is-hidden');
     syncMuteButton();
+
+    hasEntered = true;
+    appShell.dataset.entered = 'true';
+    hideLoadingOverlay();
   };
 
-  entryGate.addEventListener('click', dismissEntryGate);
+  loadingEnterBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    enterExperience();
+  });
+
+  loadingOverlay.addEventListener('click', (e) => {
+    if (loadingState !== 'ready') return;
+    if (e.target instanceof Node && loadingRetryBtn.contains(e.target)) return;
+    enterExperience();
+  });
 
   const unlockAudioFromGesture = (e: Event): void => {
-    // Let muteBtn and entryGate handle their own click behavior without double-toggling
+    // Keep audio unlock on the loading overlay exclusively in the synchronous enter click handler,
+    // and let muteBtn handle its own click behavior without double-toggling.
+    if (!hasEntered) return;
     if (
       e.target instanceof Node &&
-      (muteBtn.contains(e.target) || entryGate.contains(e.target))
+      (muteBtn.contains(e.target) || loadingOverlay.contains(e.target))
     ) {
       return;
     }
@@ -238,7 +322,7 @@ async function bootstrap(): Promise<void> {
   };
 
   resetBtn.addEventListener('click', () => {
-    if (!isModelReady || snowWipeActive) return;
+    if (!isModelReady || !hasEntered || snowWipeActive) return;
     snowWipeActive = true;
     snowWipeElapsed = 0;
     snowWipeResetApplied = false;
@@ -269,7 +353,7 @@ async function bootstrap(): Promise<void> {
 
     const clampedDt = Math.min(rawDt, 0.05);
     let snowfallBoost = 0;
-    if (isModelReady) {
+    if (isModelReady && hasEntered) {
       if (snowWipeActive) {
         snowWipeElapsed += clampedDt;
         const tWipe = snowWipeElapsed;
@@ -362,7 +446,8 @@ async function bootstrap(): Promise<void> {
 
   const modelDir = isMobileTier ? './models/mobile' : './models';
   const loadSceneModels = async (): Promise<void> => {
-    loadingRetryBtn.hidden = true;
+    clearReadyTimer();
+    showLoadingOverlay('loading');
 
     try {
       await stage.loadModel({
@@ -375,19 +460,32 @@ async function bootstrap(): Promise<void> {
       stage.render(0, state);
       telemetryTick = 0;
       syncDomHud(state);
-      window.setTimeout(() => {
-        loadingOverlay.classList.add('is-hidden');
-        if (!entryGateDismissed) {
-          entryGate.classList.remove('is-hidden');
+
+      if (isContextLost) {
+        return;
+      }
+
+      readyTimerId = window.setTimeout(() => {
+        readyTimerId = null;
+        if (isContextLost) return;
+
+        if (skipEntryOverlay) {
+          hasEntered = true;
+          appShell.dataset.entered = 'true';
+          hideLoadingOverlay();
+        } else if (!hasEntered) {
+          showLoadingOverlay('ready');
         }
       }, 160);
     } catch (err) {
-      loadingRetryBtn.hidden = false;
+      clearReadyTimer();
+      showLoadingOverlay('error');
       console.error('Failed to load GLB model:', err);
     }
   };
 
-  loadingRetryBtn.addEventListener('click', () => {
+  loadingRetryBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     void loadSceneModels();
   });
 

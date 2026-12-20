@@ -19,6 +19,7 @@
       data-phase="snow_covered"
       data-night="false"
       data-model-ready="false"
+      data-entered="false"
     >
       <!-- Full-viewport Three.js WebGL2 3D Stage -->
       <div
@@ -27,28 +28,49 @@
         aria-label="杭州嘉里中心原型 3D 圣诞树与大熊八音盒场景，可左右轻拖旋转视角"
       ></div>
 
-      <!-- Minimalist icon-only loading indicator while 3D models download & decode -->
-      <div class="loading-overlay" id="loadingOverlay" role="status" aria-live="polite" aria-label="加载中">
+      <!-- Frosted loading & tap-to-enter overlay (keeps iOS Safari audio unlock in one unified gesture) -->
+      <div
+        class="loading-overlay"
+        id="loadingOverlay"
+        data-state="loading"
+        role="status"
+        aria-live="polite"
+        aria-label="加载中"
+      >
         <div class="loading-card">
-          <div class="loading-icon" aria-hidden="true">
-            <svg viewBox="0 0 36 36" width="54" height="54" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <rect x="15.2" y="27.2" width="5.6" height="5.6" rx="1.2" fill="#7C4A2B" />
-              <path d="M18 13.5L6.2 28.4C5.7 29.0 6.1 29.8 6.9 29.8H29.1C29.9 29.8 30.3 29.0 29.8 28.4L18 13.5Z" fill="#1D6B42" />
-              <path d="M18 9.2L8.4 21.8C7.9 22.4 8.4 23.2 9.1 23.2H26.9C27.6 23.2 28.1 22.4 27.6 21.8L18 9.2Z" fill="#24804E" />
-              <path d="M18 5.2L11.2 15.1C10.8 15.7 11.2 16.5 12.0 16.5H24.0C24.8 16.5 25.2 15.7 24.8 15.1L18 5.2Z" fill="#2F9A5F" />
-              <path d="M13.2 14.3C15.5 15.8 20.2 15.4 22.8 13.6" stroke="#F6D57E" stroke-width="1.35" stroke-linecap="round" />
-              <path d="M10.4 20.8C14.2 22.8 21.4 22.2 25.6 19.6" stroke="#F6D57E" stroke-width="1.45" stroke-linecap="round" />
-              <path d="M8.5 26.8C13.6 29.0 22.2 28.4 27.4 25.6" stroke="#F6D57E" stroke-width="1.5" stroke-linecap="round" />
-              <circle cx="15.4" cy="13.4" r="1.55" fill="#E3434E" />
-              <circle cx="21.0" cy="18.8" r="1.65" fill="#F8D97C" />
-              <circle cx="13.2" cy="20.4" r="1.55" fill="#E3434E" />
-              <circle cx="18.4" cy="24.8" r="1.75" fill="#E3434E" />
-              <circle cx="24.2" cy="26.2" r="1.5" fill="#8CD0FF" />
-              <circle cx="11.6" cy="26.4" r="1.5" fill="#F8D97C" />
-              <path d="M18 1.6L19.1 4.1L21.8 4.4L19.7 6.1L20.3 8.8L18 7.4L15.7 8.8L16.3 6.1L14.2 4.4L16.9 4.1L18 1.6Z" fill="#FFE082" />
-            </svg>
+          <div class="loading-icon-wrap" aria-hidden="true">
+            <div class="loading-icon">
+              <svg viewBox="0 0 36 36" width="54" height="54" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="15.2" y="27.2" width="5.6" height="5.6" rx="1.2" fill="#7C4A2B" />
+                <path d="M18 13.5L6.2 28.4C5.7 29.0 6.1 29.8 6.9 29.8H29.1C29.9 29.8 30.3 29.0 29.8 28.4L18 13.5Z" fill="#1D6B42" />
+                <path d="M18 9.2L8.4 21.8C7.9 22.4 8.4 23.2 9.1 23.2H26.9C27.6 23.2 28.1 22.4 27.6 21.8L18 9.2Z" fill="#24804E" />
+                <path d="M18 5.2L11.2 15.1C10.8 15.7 11.2 16.5 12.0 16.5H24.0C24.8 16.5 25.2 15.7 24.8 15.1L18 5.2Z" fill="#2F9A5F" />
+                <path d="M13.2 14.3C15.5 15.8 20.2 15.4 22.8 13.6" stroke="#F6D57E" stroke-width="1.35" stroke-linecap="round" />
+                <path d="M10.4 20.8C14.2 22.8 21.4 22.2 25.6 19.6" stroke="#F6D57E" stroke-width="1.45" stroke-linecap="round" />
+                <path d="M8.5 26.8C13.6 29.0 22.2 28.4 27.4 25.6" stroke="#F6D57E" stroke-width="1.5" stroke-linecap="round" />
+                <circle cx="15.4" cy="13.4" r="1.55" fill="#E3434E" />
+                <circle cx="21.0" cy="18.8" r="1.65" fill="#F8D97C" />
+                <circle cx="13.2" cy="20.4" r="1.55" fill="#E3434E" />
+                <circle cx="18.4" cy="24.8" r="1.75" fill="#E3434E" />
+                <circle cx="24.2" cy="26.2" r="1.5" fill="#8CD0FF" />
+                <circle cx="11.6" cy="26.4" r="1.5" fill="#F8D97C" />
+                <path d="M18 1.6L19.1 4.1L21.8 4.4L19.7 6.1L20.3 8.8L18 7.4L15.7 8.8L16.3 6.1L14.2 4.4L16.9 4.1L18 1.6Z" fill="#FFE082" />
+              </svg>
+            </div>
           </div>
-          <button id="loadingRetryBtn" class="loading-retry-btn" type="button" hidden>
+          <button
+            id="loadingEnterBtn"
+            class="loading-enter-btn"
+            type="button"
+            aria-label="轻触开启圣诞夜音乐与互动"
+            aria-hidden="true"
+            tabindex="-1"
+            disabled
+          >
+            <span class="loading-enter-spark" aria-hidden="true">✦</span>
+            <span class="loading-enter-label">轻触开启圣诞夜</span>
+          </button>
+          <button id="loadingRetryBtn" class="loading-retry-btn" type="button" hidden disabled>
             重新加载
           </button>
         </div>
@@ -58,19 +80,6 @@
       <div class="snow-reset-overlay" id="snowResetOverlay" aria-hidden="true">
         <div class="snow-reset-veil" id="snowResetVeil"></div>
       </div>
-
-      <!-- Minimalist tap-to-enter overlay so iOS Safari unlocks Web Audio cleanly before sliding -->
-      <button
-        type="button"
-        class="entry-gate is-hidden"
-        id="entryGate"
-        aria-label="轻触开启圣诞夜音乐与互动"
-      >
-        <span class="entry-gate-pill">
-          <span class="entry-gate-spark" aria-hidden="true">✦</span>
-          <span class="entry-gate-label">轻触开启圣诞夜</span>
-        </span>
-      </button>
 
       <!-- Top-right translucent icon-only utility buttons -->
       <header class="top-controls" aria-label="场景控制">

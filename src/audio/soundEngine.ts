@@ -1,7 +1,147 @@
 import type { SimulationEvent } from '../engine/types';
 
 const BGM_URL = './audio/bgm-christmas-loop.m4a';
-const BGM_TARGET_VOLUME = 0.42;
+export const BGM_TARGET_VOLUME = 0.42;
+export const BGM_MIN_GAIN = 0.0001;
+export const BGM_FADE_IN_INITIAL_SEC = 2.8;
+export const BGM_FADE_IN_UNMUTE_SEC = 0.8;
+export const BGM_FADE_OUT_SEC = 0.35;
+export const BGM_FADE_CURVE_SAMPLES = 65;
+export const BGM_FADE_LEAD_TIME_SEC = 0.005;
+export const BGM_FADE_IN_EXPONENT = 2.4;
+export const BGM_FADE_OUT_EXPONENT = 2.0;
+
+export const BELL_LOWPASS_FREQUENCY_HZ = 1500;
+export const BELL_LOWPASS_Q = 0.707;
+export const BELL_OVERTONE_GAIN_RATIO = 0.12;
+export const BELL_OVERTONE_DECAY_RATIO = 0.35;
+export const BELL_ATTACK_SEC = 0.028;
+export const BELL_OVERTONE_ATTACK_SEC = 0.022;
+export const SPARKLE_THROTTLE_SEC = 0.3;
+
+/**
+ * G Major pentatonic {G, A, B, D, E} warm mid/low-mid bell palette (246.94–659.25 Hz),
+ * harmonically matched to the measured BGM key (G Major / E Minor, D pedal center)
+ * and spectral envelope (96.8% energy in 250–1000 Hz).
+ */
+export const BELL_PALETTE = {
+  circuit_garland: {
+    freqs: [293.66, 329.63] as const, // D4, E4
+    stepSec: 0.09,
+    volumes: [0.065, 0.058] as const,
+    decaySec: 1.0,
+  },
+  circuit_marquee: {
+    freqs: [329.63, 392.0] as const, // E4, G4
+    stepSec: 0.09,
+    volumes: [0.065, 0.06] as const,
+    decaySec: 1.05,
+  },
+  circuit_pavilion: {
+    freqs: [392.0, 440.0] as const, // G4, A4
+    stepSec: 0.09,
+    volumes: [0.064, 0.058] as const,
+    decaySec: 1.1,
+  },
+  circuit_star: {
+    freqs: [493.88, 587.33] as const, // B4, D5
+    stepSec: 0.1,
+    volumes: [0.068, 0.062] as const,
+    decaySec: 1.35,
+  },
+  snow_cleared: {
+    freqs: [293.66, 392.0, 493.88, 587.33] as const, // D4, G4, B4, D5
+    stepSec: 0.08,
+    baseVolume: 0.068,
+    taperPerNote: 0.08,
+    decaySec: 1.45,
+  },
+  fully_lit: {
+    freqs: [246.94, 293.66, 392.0, 440.0, 493.88, 659.25] as const, // B3, D4, G4, A4, B4, E5
+    stepSec: 0.09,
+    baseVolume: 0.06,
+    taperPerNote: 0.07,
+    decaySec: 2.1,
+  },
+  sparkle_burst: {
+    pool: [392.0, 440.0, 493.88, 587.33, 659.25] as const, // G4, A4, B4, D5, E5
+    volumeScale: 0.026,
+    decaySec: 0.75,
+    throttleSec: SPARKLE_THROTTLE_SEC,
+  },
+} as const;
+
+export type FadeMode = 'in' | 'out';
+
+export interface ActiveFade {
+  readonly from: number;
+  readonly to: number;
+  readonly startTime: number;
+  readonly duration: number;
+  readonly mode: FadeMode;
+}
+
+interface BgmFadeState {
+  bgmHasFadedInOnce: boolean;
+  settledGain: number;
+  activeFade: ActiveFade | null;
+}
+
+interface FallbackFadeState {
+  from: number;
+  to: number;
+  startMs: number;
+  durationMs: number;
+  mode: FadeMode;
+  pauseOnComplete: boolean;
+}
+
+/**
+ * Evaluates a perceptual S-curve gain value at normalized progress u in [0, 1].
+ * - Fade-in:  s = 0.5 - 0.5 * cos(pi * u), g = from + (to - from) * s^2.4
+ * - Fade-out: s = 0.5 + 0.5 * cos(pi * u), g = to + (from - to) * s^2.0
+ */
+export function evalPerceptualFadeValue(
+  from: number,
+  to: number,
+  progress: number,
+  mode: FadeMode,
+): number {
+  const u = Math.max(0, Math.min(1, progress));
+  if (u <= 0) return from;
+  if (u >= 1) return to;
+  if (mode === 'in') {
+    const s = 0.5 - 0.5 * Math.cos(Math.PI * u);
+    return from + (to - from) * Math.pow(s, BGM_FADE_IN_EXPONENT);
+  }
+  const s = 0.5 + 0.5 * Math.cos(Math.PI * u);
+  return to + (from - to) * Math.pow(s, BGM_FADE_OUT_EXPONENT);
+}
+
+/**
+ * Builds a Float32Array perceptual S-curve (default 65 points) for AudioParam.setValueCurveAtTime.
+ */
+export function buildPerceptualFadeCurve(
+  from: number,
+  to: number,
+  mode: FadeMode,
+  points: number = BGM_FADE_CURVE_SAMPLES,
+): Float32Array {
+  const count = Math.max(2, Math.floor(points));
+  const curve = new Float32Array(count);
+  const lastIdx = count - 1;
+  const lower = Math.min(from, to);
+  const upper = Math.max(from, to);
+  for (let i = 0; i < count; i++) {
+    const u = i / lastIdx;
+    const val = evalPerceptualFadeValue(from, to, u, mode);
+    curve[i] = Math.max(lower, Math.min(upper, val));
+  }
+  curve[0] = from;
+  curve[lastIdx] = to;
+  return curve;
+}
+
 // Tiny valid 1-sample silent PCM WAV used once on iOS Safari gestures to promote the audio session to playback
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -12,9 +152,27 @@ interface NavigatorWithAudioSession extends Navigator {
   };
 }
 
+interface AudioHostGlobal {
+  AudioContext?: typeof AudioContext;
+  webkitAudioContext?: typeof AudioContext;
+  OfflineAudioContext?: typeof OfflineAudioContext;
+  webkitOfflineAudioContext?: typeof OfflineAudioContext;
+}
+
+function getAudioHost(): AudioHostGlobal {
+  return (typeof window !== 'undefined' ? window : globalThis) as unknown as AudioHostGlobal;
+}
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 function enablePlaybackAudioSession(): void {
-  const nav = navigator as NavigatorWithAudioSession;
-  if (!nav.audioSession) return;
+  const nav =
+    typeof navigator !== 'undefined' ? (navigator as NavigatorWithAudioSession) : null;
+  if (!nav?.audioSession) return;
   try {
     // Re-assign unconditionally inside user gestures in case a pre-gesture assignment was ignored by Safari
     nav.audioSession.type = 'playback';
@@ -49,21 +207,34 @@ function decodeAudioBufferCompat(ctx: AudioContext, raw: ArrayBuffer): Promise<A
 
 /**
  * Holiday Web Audio soundscape:
- * - Seamless stereo concert-hall background music loop (with smooth fade-in/out & gapless trim)
+ * - Seamless stereo concert-hall background music loop (with perceptual S-curve fade-in/out & gapless trim)
  * - Soft filtered snow-rustle when shaking off snow
- * - Delicate celesta / music-box chimes as each lighting circuit awakens
- * - Warm harmonic arpeggio when full illumination completes
- * Unlocks reliably on iOS Safari (including when the physical Silent Switch is on).
+ * - Warm G-major pentatonic celesta / harp chimes routed through a 1500 Hz lowpass bus
+ * - Unlocks reliably on iOS Safari (including when the physical Silent Switch is on).
  */
 export class HolidaySoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private bellFilter: BiquadFilterNode | null = null;
   private bgmRawPromise: Promise<ArrayBuffer | null> | null = null;
   private bgmBuffer: AudioBuffer | null = null;
   private bgmDecoding = false;
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmGain: GainNode | null = null;
+  private readonly bgmFadeState: BgmFadeState = {
+    bgmHasFadedInOnce: false,
+    settledGain: BGM_MIN_GAIN,
+    activeFade: null,
+  };
+  private pageHideSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
   private fallbackAudio: HTMLAudioElement | null = null;
+  private fallbackHasFadedInOnce = false;
+  private fallbackCurrentVolume = 0;
+  private fallbackFadeRafId: number | null = null;
+  private fallbackFadeTimerId: ReturnType<typeof setTimeout> | null = null;
+  private fallbackActiveFade: FallbackFadeState | null = null;
+
   private iosSessionAudio: HTMLAudioElement | null = null;
   private readonly needsIosSessionKick: boolean;
   private silentPulsePlayed = false;
@@ -72,12 +243,13 @@ export class HolidaySoundEngine {
   private readonly stateListeners = new Set<() => void>();
   private muted = false;
   private pageHidden = false;
-  private lastSnowSoundAt = 0;
-  private lastSparkleSoundAt = 0;
+  private lastSnowSoundAt = Number.NEGATIVE_INFINITY;
+  private lastSparkleSoundAt = Number.NEGATIVE_INFINITY;
 
   constructor() {
     enablePlaybackAudioSession();
-    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithAudioSession) : null;
+    const nav =
+      typeof navigator !== 'undefined' ? (navigator as NavigatorWithAudioSession) : null;
     const hasNativeAudioSession = Boolean(nav?.audioSession);
     const ua = nav ? nav.userAgent : '';
     const maxTouch = nav ? nav.maxTouchPoints : 0;
@@ -105,7 +277,7 @@ export class HolidaySoundEngine {
   }
 
   public preloadBgm(): void {
-    if (!this.bgmRawPromise) {
+    if (!this.bgmRawPromise && typeof fetch === 'function') {
       this.bgmRawPromise = fetch(BGM_URL)
         .then((res) => {
           if (!res.ok) {
@@ -142,7 +314,7 @@ export class HolidaySoundEngine {
 
   public setMuted(nextMuted: boolean): void {
     this.muted = nextMuted;
-    this.syncBgmGain(0.35);
+    this.syncBgmGain();
     this.syncFallbackAudio();
     if (!nextMuted && !this.pageHidden) {
       this.unlock();
@@ -152,18 +324,37 @@ export class HolidaySoundEngine {
 
   public setPageHidden(hidden: boolean): void {
     this.pageHidden = hidden;
+    this.clearPageHideSuspendTimer();
     this.syncFallbackAudio();
     if (!this.ctx) return;
+
     if (hidden) {
       if (this.ctx.state === 'running') {
-        void this.ctx.suspend().catch(() => {});
+        this.syncBgmGain();
+        const suspendCtx = this.ctx;
+        this.pageHideSuspendTimer = setTimeout(() => {
+          this.pageHideSuspendTimer = null;
+          if (this.pageHidden && suspendCtx.state === 'running') {
+            void suspendCtx.suspend().catch(() => {});
+          }
+        }, Math.ceil((BGM_FADE_OUT_SEC + BGM_FADE_LEAD_TIME_SEC + 0.03) * 1000));
       }
     } else if (!this.muted) {
       enablePlaybackAudioSession();
       if (this.ctx.state !== 'running') {
-        void this.ctx.resume().catch(() => {});
+        const resumeCtx = this.ctx;
+        void resumeCtx
+          .resume()
+          .then(() => {
+            if (!this.muted && !this.pageHidden && resumeCtx.state === 'running') {
+              this.syncBgmGain();
+              this.notifyStateChange();
+            }
+          })
+          .catch(() => {});
+      } else {
+        this.syncBgmGain();
       }
-      this.syncBgmGain(0.35);
     }
   }
 
@@ -178,6 +369,7 @@ export class HolidaySoundEngine {
       this.iosSessionUnlocked &&
       (this.bgmSource || this.fallbackAudio)
     ) {
+      this.syncBgmGain();
       this.syncFallbackAudio();
       return;
     }
@@ -220,7 +412,7 @@ export class HolidaySoundEngine {
       if (this.bgmBuffer) {
         this.ensureBgmPlaying(ctx);
         if (ctx.state === 'running') {
-          this.syncBgmGain(0.8);
+          this.syncBgmGain();
         }
       } else {
         void this.decodeAndStartBgm(ctx);
@@ -251,36 +443,59 @@ export class HolidaySoundEngine {
         case 'snow_burst':
           maxSnowIntensity = Math.max(maxSnowIntensity, ev.intensity);
           break;
-        case 'snow_cleared':
-          this.playBellChord(ctx, [523.25, 659.25, 783.99, 1046.5], 0.06, 0.14, 1.35);
+        case 'snow_cleared': {
+          const spec = BELL_PALETTE.snow_cleared;
+          this.playBellChord(
+            ctx,
+            spec.freqs,
+            spec.stepSec,
+            spec.baseVolume,
+            spec.taperPerNote,
+            spec.decaySec,
+          );
           break;
-        case 'circuit_garland':
-          this.playBellNote(ctx, 523.25, now, 0.11, 0.9);
-          this.playBellNote(ctx, 659.25, now + 0.08, 0.09, 0.9);
+        }
+        case 'circuit_garland': {
+          const spec = BELL_PALETTE.circuit_garland;
+          this.playBellPair(ctx, spec.freqs, spec.volumes, spec.stepSec, spec.decaySec, now);
           break;
-        case 'circuit_marquee':
-          this.playBellNote(ctx, 659.25, now, 0.11, 0.95);
-          this.playBellNote(ctx, 783.99, now + 0.08, 0.1, 0.95);
+        }
+        case 'circuit_marquee': {
+          const spec = BELL_PALETTE.circuit_marquee;
+          this.playBellPair(ctx, spec.freqs, spec.volumes, spec.stepSec, spec.decaySec, now);
           break;
-        case 'circuit_pavilion':
-          this.playBellNote(ctx, 783.99, now, 0.11, 1.0);
-          this.playBellNote(ctx, 987.77, now + 0.08, 0.1, 1.0);
+        }
+        case 'circuit_pavilion': {
+          const spec = BELL_PALETTE.circuit_pavilion;
+          this.playBellPair(ctx, spec.freqs, spec.volumes, spec.stepSec, spec.decaySec, now);
           break;
-        case 'circuit_star':
-          this.playBellNote(ctx, 1046.5, now, 0.12, 1.2);
-          this.playBellNote(ctx, 1318.51, now + 0.09, 0.11, 1.25);
+        }
+        case 'circuit_star': {
+          const spec = BELL_PALETTE.circuit_star;
+          this.playBellPair(ctx, spec.freqs, spec.volumes, spec.stepSec, spec.decaySec, now);
           break;
-        case 'fully_lit':
-          this.playBellChord(ctx, [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98], 0.075, 0.12, 2.0);
+        }
+        case 'fully_lit': {
+          const spec = BELL_PALETTE.fully_lit;
+          this.playBellChord(
+            ctx,
+            spec.freqs,
+            spec.stepSec,
+            spec.baseVolume,
+            spec.taperPerNote,
+            spec.decaySec,
+          );
           break;
-        case 'sparkle_burst':
-          if (now - this.lastSparkleSoundAt > 0.24) {
+        }
+        case 'sparkle_burst': {
+          const spec = BELL_PALETTE.sparkle_burst;
+          if (now - this.lastSparkleSoundAt >= spec.throttleSec) {
             this.lastSparkleSoundAt = now;
-            const pool = [1046.5, 1174.66, 1318.51, 1567.98, 1760];
-            const pick = pool[Math.floor(Math.random() * pool.length)] ?? 1318.51;
-            this.playBellNote(ctx, pick, now, 0.045 * ev.intensity, 0.65);
+            const pick = spec.pool[Math.floor(Math.random() * spec.pool.length)] ?? spec.pool[2];
+            this.playBellNote(ctx, pick, now, spec.volumeScale * ev.intensity, spec.decaySec);
           }
           break;
+        }
       }
     }
 
@@ -290,12 +505,17 @@ export class HolidaySoundEngine {
     }
   }
 
+  private clearPageHideSuspendTimer(): void {
+    if (this.pageHideSuspendTimer !== null) {
+      clearTimeout(this.pageHideSuspendTimer);
+      this.pageHideSuspendTimer = null;
+    }
+  }
+
   private async predecodeBgmOffline(): Promise<void> {
     if (this.bgmBuffer || this.bgmDecoding) return;
-    const OfflineCtor =
-      window.OfflineAudioContext ??
-      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
-        .webkitOfflineAudioContext;
+    const host = getAudioHost();
+    const OfflineCtor = host.OfflineAudioContext ?? host.webkitOfflineAudioContext;
     if (!OfflineCtor) return;
 
     this.bgmDecoding = true;
@@ -303,10 +523,14 @@ export class HolidaySoundEngine {
       const raw = await this.bgmRawPromise;
       if (!raw || this.bgmBuffer) return;
       const offline = new OfflineCtor(2, 1, 44100);
-      const decoded = await decodeAudioBufferCompat(offline as unknown as AudioContext, raw.slice(0));
+      const decoded = await decodeAudioBufferCompat(
+        offline as unknown as AudioContext,
+        raw.slice(0),
+      );
       this.bgmBuffer = decoded;
       if (this.ctx && this.ctx.state === 'running' && !this.muted && !this.pageHidden) {
         this.ensureBgmPlaying(this.ctx);
+        this.notifyStateChange();
       }
     } catch {
       // Will decode on the live AudioContext once unlocked
@@ -353,29 +577,182 @@ export class HolidaySoundEngine {
     }
   }
 
+  private setFallbackVolumeSafe(el: HTMLAudioElement, volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.fallbackCurrentVolume = clamped;
+    try {
+      el.volume = clamped;
+    } catch {
+      // iOS Safari treats HTMLAudioElement.volume as read-only
+    }
+  }
+
+  private cancelFallbackFade(): void {
+    if (this.fallbackFadeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.fallbackFadeRafId);
+      this.fallbackFadeRafId = null;
+    }
+    if (this.fallbackFadeTimerId !== null) {
+      clearTimeout(this.fallbackFadeTimerId);
+      this.fallbackFadeTimerId = null;
+    }
+    this.fallbackActiveFade = null;
+  }
+
+  private startFallbackFade(
+    el: HTMLAudioElement,
+    to: number,
+    durationSec: number,
+    mode: FadeMode,
+    pauseOnComplete: boolean,
+  ): void {
+    const currentMs = nowMs();
+    const from = this.evalFallbackCurrentVolume(currentMs);
+    this.cancelFallbackFade();
+
+    if (Math.abs(from - to) < 1e-4 || durationSec <= 0) {
+      this.setFallbackVolumeSafe(el, to);
+      if (pauseOnComplete) {
+        el.pause();
+        this.notifyStateChange();
+      }
+      return;
+    }
+
+    const fade: FallbackFadeState = {
+      from,
+      to,
+      startMs: currentMs,
+      durationMs: durationSec * 1000,
+      mode,
+      pauseOnComplete,
+    };
+    this.fallbackActiveFade = fade;
+    this.setFallbackVolumeSafe(el, from);
+
+    const step = (): void => {
+      this.fallbackFadeRafId = null;
+      this.fallbackFadeTimerId = null;
+      if (this.fallbackActiveFade !== fade || this.fallbackAudio !== el) return;
+
+      const tMs = nowMs();
+      const progress = Math.max(0, Math.min(1, (tMs - fade.startMs) / fade.durationMs));
+      const nextVol = evalPerceptualFadeValue(fade.from, fade.to, progress, fade.mode);
+      this.setFallbackVolumeSafe(el, nextVol);
+
+      if (progress >= 1) {
+        this.fallbackActiveFade = null;
+        this.setFallbackVolumeSafe(el, fade.to);
+        if (fade.pauseOnComplete) {
+          el.pause();
+          this.notifyStateChange();
+        }
+        return;
+      }
+
+      if (typeof requestAnimationFrame === 'function') {
+        this.fallbackFadeRafId = requestAnimationFrame(step);
+      } else {
+        this.fallbackFadeTimerId = setTimeout(step, 16);
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      this.fallbackFadeRafId = requestAnimationFrame(step);
+    } else {
+      this.fallbackFadeTimerId = setTimeout(step, 16);
+    }
+  }
+
+  private evalFallbackCurrentVolume(currentMs: number): number {
+    const active = this.fallbackActiveFade;
+    if (!active) return this.fallbackCurrentVolume;
+    const progress =
+      active.durationMs <= 0 ? 1 : Math.max(0, Math.min(1, (currentMs - active.startMs) / active.durationMs));
+    return evalPerceptualFadeValue(active.from, active.to, progress, active.mode);
+  }
+
   private startFallbackAudio(): void {
-    if (this.muted || this.pageHidden) return;
+    if (this.muted || this.pageHidden || typeof Audio === 'undefined') return;
     if (!this.fallbackAudio) {
       const el = new Audio(BGM_URL);
       el.loop = true;
       el.preload = 'auto';
-      el.volume = BGM_TARGET_VOLUME;
       el.setAttribute('playsinline', '');
+      this.setFallbackVolumeSafe(el, 0);
       this.fallbackAudio = el;
     }
-    if (this.fallbackAudio.paused) {
-      void this.fallbackAudio.play().catch(() => {
-        // Retry on next gesture
-      });
-    }
+    this.syncFallbackAudio();
   }
 
   private syncFallbackAudio(): void {
-    if (!this.fallbackAudio) return;
+    const el = this.fallbackAudio;
+    if (!el) return;
+
     if (this.muted || this.pageHidden) {
-      this.fallbackAudio.pause();
-    } else if (this.fallbackAudio.paused) {
-      void this.fallbackAudio.play().catch(() => {});
+      if (el.paused) {
+        this.cancelFallbackFade();
+        this.setFallbackVolumeSafe(el, 0);
+        return;
+      }
+      if (
+        this.fallbackActiveFade &&
+        this.fallbackActiveFade.mode === 'out' &&
+        this.fallbackActiveFade.pauseOnComplete
+      ) {
+        return;
+      }
+      this.startFallbackFade(el, 0, BGM_FADE_OUT_SEC, 'out', true);
+      return;
+    }
+
+    const beginFadeIn = (): void => {
+      if (this.muted || this.pageHidden || this.fallbackAudio !== el) {
+        el.pause();
+        return;
+      }
+      if (
+        this.fallbackActiveFade &&
+        this.fallbackActiveFade.mode === 'in' &&
+        Math.abs(this.fallbackActiveFade.to - BGM_TARGET_VOLUME) < 1e-4
+      ) {
+        return;
+      }
+      if (
+        !this.fallbackActiveFade &&
+        Math.abs(this.fallbackCurrentVolume - BGM_TARGET_VOLUME) < 1e-4
+      ) {
+        return;
+      }
+      const duration = this.fallbackHasFadedInOnce
+        ? BGM_FADE_IN_UNMUTE_SEC
+        : BGM_FADE_IN_INITIAL_SEC;
+      this.fallbackHasFadedInOnce = true;
+      this.startFallbackFade(el, BGM_TARGET_VOLUME, duration, 'in', false);
+      this.notifyStateChange();
+    };
+
+    if (!el.paused) {
+      beginFadeIn();
+      return;
+    }
+
+    this.setFallbackVolumeSafe(el, this.fallbackCurrentVolume);
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        void playPromise
+          .then(() => {
+            beginFadeIn();
+          })
+          .catch(() => {
+            // Retry on next gesture
+          });
+      } else {
+        beginFadeIn();
+      }
+    } catch {
+      // Retry on next gesture
     }
   }
 
@@ -391,6 +768,7 @@ export class HolidaySoundEngine {
       this.bgmBuffer = decoded;
       if (!this.muted && !this.pageHidden && ctx.state === 'running') {
         this.ensureBgmPlaying(ctx);
+        this.notifyStateChange();
       }
     } catch {
       // Fallback to native HTMLAudioElement if Web Audio decoding fails on a specific mobile browser
@@ -405,9 +783,11 @@ export class HolidaySoundEngine {
 
     const gain = this.bgmGain ?? ctx.createGain();
     if (!this.bgmGain) {
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.setValueAtTime(BGM_MIN_GAIN, ctx.currentTime);
       gain.connect(ctx.destination);
       this.bgmGain = gain;
+      this.bgmFadeState.settledGain = BGM_MIN_GAIN;
+      this.bgmFadeState.activeFade = null;
     }
 
     const src = ctx.createBufferSource();
@@ -416,7 +796,10 @@ export class HolidaySoundEngine {
 
     // Trim any tiny codec priming silence (< -75 dB within 60ms of edges) for sample-accurate gapless looping
     const ch0 = this.bgmBuffer.getChannelData(0);
-    const maxEdgeScan = Math.min(Math.floor(this.bgmBuffer.sampleRate * 0.06), Math.floor(ch0.length * 0.1));
+    const maxEdgeScan = Math.min(
+      Math.floor(this.bgmBuffer.sampleRate * 0.06),
+      Math.floor(ch0.length * 0.1),
+    );
     let startSample = 0;
     while (startSample < maxEdgeScan && Math.abs(ch0[startSample] ?? 0) < 0.00018) {
       startSample++;
@@ -432,23 +815,118 @@ export class HolidaySoundEngine {
     src.start(ctx.currentTime, src.loopStart);
     this.bgmSource = src;
 
-    this.syncBgmGain(1.4);
+    // Only start the perceptual fade-in once the hardware AudioContext is running;
+    // while suspended, stay silent at BGM_MIN_GAIN so no ramp time is wasted before audio flows.
+    if (ctx.state === 'running') {
+      this.syncBgmGain();
+    }
   }
 
-  private syncBgmGain(rampSec: number): void {
+  private settleBgmFadeIfCompleted(now: number): void {
+    const active = this.bgmFadeState.activeFade;
+    if (!active) return;
+    if (now >= active.startTime + active.duration) {
+      this.bgmFadeState.settledGain = active.to;
+      this.bgmFadeState.activeFade = null;
+    }
+  }
+
+  private evalCurrentBgmGain(now: number): number {
+    const active = this.bgmFadeState.activeFade;
+    if (!active) {
+      return Math.max(BGM_MIN_GAIN, this.bgmFadeState.settledGain);
+    }
+    const progress =
+      active.duration <= 0 ? 1 : (now - active.startTime) / active.duration;
+    return Math.max(
+      BGM_MIN_GAIN,
+      evalPerceptualFadeValue(active.from, active.to, progress, active.mode),
+    );
+  }
+
+  private syncBgmGain(): void {
     if (!this.ctx || !this.bgmGain) return;
+    // Never schedule a fade while suspended; wait until AudioContext transitions to 'running'
+    if (this.ctx.state !== 'running') return;
+
     const now = this.ctx.currentTime;
-    const target = this.muted || this.pageHidden ? 0.0001 : BGM_TARGET_VOLUME;
-    this.bgmGain.gain.cancelScheduledValues(now);
-    this.bgmGain.gain.setValueAtTime(Math.max(0.0001, this.bgmGain.gain.value), now);
-    this.bgmGain.gain.linearRampToValueAtTime(target, now + rampSec);
+    this.settleBgmFadeIfCompleted(now);
+
+    const shouldPlay = !this.muted && !this.pageHidden;
+    const target = shouldPlay ? BGM_TARGET_VOLUME : BGM_MIN_GAIN;
+    const active = this.bgmFadeState.activeFade;
+
+    // Deduplicate: never interrupt an in-flight fade or re-schedule when already settled at target
+    if (active && Math.abs(active.to - target) < 1e-6) {
+      return;
+    }
+    if (!active && Math.abs(this.bgmFadeState.settledGain - target) < 1e-6) {
+      return;
+    }
+
+    const mode: FadeMode = shouldPlay ? 'in' : 'out';
+    const duration = shouldPlay
+      ? this.bgmFadeState.bgmHasFadedInOnce
+        ? BGM_FADE_IN_UNMUTE_SEC
+        : BGM_FADE_IN_INITIAL_SEC
+      : BGM_FADE_OUT_SEC;
+
+    if (shouldPlay) {
+      this.bgmFadeState.bgmHasFadedInOnce = true;
+    }
+
+    const safeStart = Math.max(BGM_MIN_GAIN, this.evalCurrentBgmGain(now));
+    const startTime = now + BGM_FADE_LEAD_TIME_SEC;
+    const gainParam = this.bgmGain.gain;
+
+    let heldWithCancelAndHold = false;
+    const paramWithHold = gainParam as AudioParam & {
+      cancelAndHoldAtTime?: (cancelTime: number) => AudioParam;
+    };
+    if (typeof paramWithHold.cancelAndHoldAtTime === 'function') {
+      try {
+        paramWithHold.cancelAndHoldAtTime(now);
+        heldWithCancelAndHold = true;
+      } catch {
+        heldWithCancelAndHold = false;
+      }
+    }
+    if (!heldWithCancelAndHold) {
+      gainParam.cancelScheduledValues(now);
+      gainParam.setValueAtTime(safeStart, now);
+    }
+
+    const curve = buildPerceptualFadeCurve(safeStart, target, mode, BGM_FADE_CURVE_SAMPLES);
+    try {
+      gainParam.setValueCurveAtTime(curve, startTime, duration);
+    } catch {
+      // Fallback for engines that reject setValueCurveAtTime: two-stage exponential approximation
+      gainParam.cancelScheduledValues(now);
+      gainParam.setValueAtTime(safeStart, now);
+      const midGain = Math.max(
+        BGM_MIN_GAIN,
+        evalPerceptualFadeValue(safeStart, target, 0.5, mode),
+      );
+      gainParam.exponentialRampToValueAtTime(midGain, startTime + duration * 0.5);
+      gainParam.exponentialRampToValueAtTime(
+        Math.max(BGM_MIN_GAIN, target),
+        startTime + duration,
+      );
+    }
+
+    this.bgmFadeState.activeFade = {
+      from: safeStart,
+      to: target,
+      startTime,
+      duration,
+      mode,
+    };
   }
 
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
-    const AudioCtor =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const host = getAudioHost();
+    const AudioCtor = host.AudioContext ?? host.webkitAudioContext;
     if (!AudioCtor) return null;
 
     try {
@@ -456,6 +934,7 @@ export class HolidaySoundEngine {
       const ctx = new AudioCtor();
       this.ctx = ctx;
       this.noiseBuffer = this.createSnowNoiseBuffer(ctx);
+      this.bellFilter = this.ensureBellFilter(ctx);
       ctx.addEventListener('statechange', () => {
         if (ctx.state === 'running' && !this.muted && !this.pageHidden) {
           if (this.bgmBuffer) {
@@ -463,7 +942,7 @@ export class HolidaySoundEngine {
           } else {
             void this.decodeAndStartBgm(ctx);
           }
-          this.syncBgmGain(0.45);
+          this.syncBgmGain();
         }
         this.notifyStateChange();
       });
@@ -471,6 +950,17 @@ export class HolidaySoundEngine {
     } catch {
       return null;
     }
+  }
+
+  private ensureBellFilter(ctx: AudioContext): BiquadFilterNode {
+    if (this.bellFilter) return this.bellFilter;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(BELL_LOWPASS_FREQUENCY_HZ, ctx.currentTime);
+    filter.Q.setValueAtTime(BELL_LOWPASS_Q, ctx.currentTime);
+    filter.connect(ctx.destination);
+    this.bellFilter = filter;
+    return filter;
   }
 
   private createSnowNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -518,46 +1008,69 @@ export class HolidaySoundEngine {
     volume: number,
     decaySec: number,
   ): void {
+    const bellBus = this.ensureBellFilter(ctx);
     const osc = ctx.createOscillator();
     const overtone = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const noteGain = ctx.createGain();
     const overtoneGain = ctx.createGain();
 
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, startTime);
 
-    overtone.type = 'triangle';
+    overtone.type = 'sine';
     overtone.frequency.setValueAtTime(freq * 2, startTime);
 
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.002, volume), startTime + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec);
+    const peak = Math.max(0.0005, volume);
+    const fundamentalAttackEnd = startTime + BELL_ATTACK_SEC;
+    const fundamentalReleaseEnd = Math.max(fundamentalAttackEnd + 0.01, startTime + decaySec);
+    noteGain.gain.setValueAtTime(BGM_MIN_GAIN, startTime);
+    noteGain.gain.linearRampToValueAtTime(peak, fundamentalAttackEnd);
+    noteGain.gain.exponentialRampToValueAtTime(BGM_MIN_GAIN, fundamentalReleaseEnd);
 
-    overtoneGain.gain.setValueAtTime(0.0001, startTime);
-    overtoneGain.gain.exponentialRampToValueAtTime(Math.max(0.001, volume * 0.24), startTime + 0.01);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec * 0.45);
+    const overtoneAttackEnd = startTime + BELL_OVERTONE_ATTACK_SEC;
+    const overtoneReleaseEnd = Math.max(
+      overtoneAttackEnd + 0.01,
+      startTime + decaySec * BELL_OVERTONE_DECAY_RATIO,
+    );
+    overtoneGain.gain.setValueAtTime(BGM_MIN_GAIN, startTime);
+    overtoneGain.gain.linearRampToValueAtTime(BELL_OVERTONE_GAIN_RATIO, overtoneAttackEnd);
+    overtoneGain.gain.exponentialRampToValueAtTime(BGM_MIN_GAIN, overtoneReleaseEnd);
 
-    osc.connect(gain);
+    osc.connect(noteGain);
     overtone.connect(overtoneGain);
-    overtoneGain.connect(gain);
-    gain.connect(ctx.destination);
+    overtoneGain.connect(noteGain);
+    noteGain.connect(bellBus);
 
     osc.start(startTime);
     overtone.start(startTime);
-    osc.stop(startTime + decaySec + 0.05);
-    overtone.stop(startTime + decaySec + 0.05);
+    osc.stop(fundamentalReleaseEnd + 0.05);
+    overtone.stop(overtoneReleaseEnd + 0.05);
+  }
+
+  private playBellPair(
+    ctx: AudioContext,
+    freqs: readonly [number, number],
+    volumes: readonly [number, number],
+    stepSec: number,
+    decaySec: number,
+    now: number,
+  ): void {
+    this.playBellNote(ctx, freqs[0], now, volumes[0], decaySec);
+    this.playBellNote(ctx, freqs[1], now + stepSec, volumes[1], decaySec);
   }
 
   private playBellChord(
     ctx: AudioContext,
     freqs: readonly number[],
     stepSec: number,
-    volume: number,
+    baseVolume: number,
+    taperPerNote: number,
     decaySec: number,
   ): void {
     const now = ctx.currentTime;
     freqs.forEach((f, idx) => {
-      this.playBellNote(ctx, f, now + idx * stepSec, volume * (1 - idx * 0.06), decaySec);
+      const noteVolume = baseVolume * Math.max(0.2, 1 - idx * taperPerNote);
+      this.playBellNote(ctx, f, now + idx * stepSec, noteVolume, decaySec);
     });
   }
 }

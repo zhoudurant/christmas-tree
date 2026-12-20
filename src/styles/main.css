@@ -68,7 +68,7 @@ body {
   line-height: 1.6;
 }
 
-/* === Frosted Holiday Model Loading Overlay === */
+/* === Frosted Holiday Loading & Tap-to-Enter Overlay === */
 .loading-overlay {
   position: fixed;
   inset: 0;
@@ -79,7 +79,12 @@ body {
   background: radial-gradient(circle at 50% 42%, rgba(28, 43, 68, 0.72), rgba(11, 19, 36, 0.88));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  touch-action: manipulation;
   transition: opacity 420ms ease, visibility 420ms ease;
+}
+
+.loading-overlay[data-state='ready']:not(.is-hidden) {
+  cursor: pointer;
 }
 
 .loading-overlay.is-hidden {
@@ -88,11 +93,35 @@ body {
   pointer-events: none;
 }
 
+.loading-overlay.is-hidden * {
+  pointer-events: none;
+}
+
 .loading-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  justify-content: center;
+  width: min(320px, calc(100vw - 48px));
+  min-height: 120px;
+}
+
+.loading-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(0);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.loading-overlay[data-state='ready'] .loading-icon-wrap {
+  transform: translateY(-28px);
+}
+
+.loading-overlay[data-state='error'] .loading-icon-wrap {
+  transform: translateY(-24px);
 }
 
 .loading-icon {
@@ -102,6 +131,11 @@ body {
   line-height: 1;
   filter: drop-shadow(0 0 18px rgba(255, 224, 130, 0.36));
   animation: loadingTreePulse 1.8s ease-in-out infinite;
+  transition: filter 420ms ease;
+}
+
+.loading-overlay[data-state='ready'] .loading-icon {
+  filter: drop-shadow(0 0 22px rgba(255, 224, 130, 0.5));
 }
 
 @keyframes loadingTreePulse {
@@ -116,10 +150,118 @@ body {
   }
 }
 
+.loading-enter-btn {
+  position: absolute;
+  top: calc(50% + 16px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(247, 222, 158, 0.62);
+  background: rgba(14, 24, 46, 0.68);
+  color: #fff6df;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 10px 28px rgba(4, 10, 24, 0.42),
+    0 0 20px rgba(255, 214, 120, 0.2),
+    inset 0 1px 0 rgba(255, 244, 214, 0.28);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 10px) scale(0.96);
+  transition:
+    opacity 220ms ease,
+    visibility 220ms ease,
+    transform 240ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity 460ms ease 90ms,
+    visibility 460ms ease 90ms,
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1) 90ms,
+    border-color 180ms ease,
+    background-color 180ms ease;
+  animation: loadingEnterPulse 2.4s ease-in-out infinite;
+}
+
+.loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn:hover {
+  border-color: rgba(255, 232, 174, 0.84);
+  background: rgba(20, 34, 62, 0.78);
+}
+
+.loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn:active,
+.loading-overlay[data-state='ready']:not(.is-hidden):active .loading-enter-btn {
+  transform: translate(-50%, 0) scale(0.96);
+  transition-duration: 120ms;
+  transition-delay: 0ms;
+}
+
+.loading-enter-btn:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px rgba(255, 230, 160, 0.88),
+    0 10px 28px rgba(4, 10, 24, 0.46),
+    0 0 24px rgba(255, 218, 128, 0.34);
+}
+
+.loading-overlay.is-hidden .loading-enter-btn {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 6px) scale(0.97);
+}
+
+.loading-enter-spark {
+  color: #ffe294;
+  font-size: 14px;
+  line-height: 1;
+  text-shadow: 0 0 10px rgba(255, 220, 128, 0.72);
+}
+
+@keyframes loadingEnterPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 10px 28px rgba(4, 10, 24, 0.42),
+      0 0 16px rgba(255, 214, 120, 0.16),
+      inset 0 1px 0 rgba(255, 244, 214, 0.26);
+  }
+  50% {
+    box-shadow:
+      0 10px 28px rgba(4, 10, 24, 0.42),
+      0 0 26px rgba(255, 222, 138, 0.34),
+      inset 0 1px 0 rgba(255, 244, 214, 0.38);
+  }
+}
+
 .loading-retry-btn {
-  margin-top: 4px;
-  height: 34px;
-  padding: 0 18px;
+  position: absolute;
+  top: calc(50% + 18px);
+  left: 50%;
+  transform: translateX(-50%);
+  height: 36px;
+  padding: 0 20px;
   border-radius: 999px;
   border: 1px solid rgba(255, 224, 150, 0.72);
   background: linear-gradient(135deg, rgba(168, 42, 48, 0.92), rgba(118, 22, 29, 0.96));
@@ -127,7 +269,9 @@ body {
   font-family: var(--font-ui);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition: transform 150ms ease, filter 150ms ease;
 }
 
@@ -136,7 +280,7 @@ body {
 }
 
 .loading-retry-btn:active {
-  transform: scale(0.96);
+  transform: translateX(-50%) scale(0.96);
 }
 
 .loading-retry-btn[hidden] {
@@ -174,88 +318,24 @@ body {
   will-change: opacity;
 }
 
-/* === Minimalist Tap-to-Enter Audio Unlock Overlay === */
-.entry-gate {
-  position: fixed;
-  inset: 0;
-  z-index: 22;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  padding: 0 24px calc(max(16px, env(safe-area-inset-bottom)) + 84px);
-  border: 0;
-  margin: 0;
-  background: radial-gradient(circle at 50% 88%, rgba(8, 16, 34, 0.34), rgba(6, 12, 26, 0.08) 58%, transparent 100%);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-appearance: none;
-  appearance: none;
-  opacity: 1;
-  visibility: visible;
-  transition: opacity 320ms ease, visibility 320ms ease;
-}
-
-.entry-gate.is-hidden {
+/* === Hide interior HUD cleanly before user enters the scene === */
+.app-shell[data-entered='false'] .top-controls,
+.app-shell[data-entered='false'] .control-dock {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
 }
 
-.entry-gate-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 42px;
-  padding: 0 20px;
-  border-radius: 999px;
-  border: 1px solid rgba(247, 222, 158, 0.58);
-  background: rgba(14, 24, 46, 0.66);
-  color: #fff6df;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow:
-    0 10px 28px rgba(4, 10, 24, 0.42),
-    0 0 20px rgba(255, 214, 120, 0.2),
-    inset 0 1px 0 rgba(255, 244, 214, 0.28);
-  animation: entryPillPulse 2.4s ease-in-out infinite;
-  transition: transform 220ms ease, opacity 220ms ease;
+.app-shell[data-entered='false'] .top-controls {
+  transform: translateY(-6px);
 }
 
-.entry-gate:active .entry-gate-pill {
-  transform: scale(0.96);
+.app-shell[data-entered='false'] .control-dock {
+  transform: translate(-50%, 10px);
 }
 
-.entry-gate.is-hidden .entry-gate-pill {
-  transform: translateY(8px) scale(0.96);
-}
-
-.entry-gate-spark {
-  color: #ffe294;
-  font-size: 14px;
-  line-height: 1;
-  text-shadow: 0 0 10px rgba(255, 220, 128, 0.72);
-}
-
-@keyframes entryPillPulse {
-  0%,
-  100% {
-    box-shadow:
-      0 10px 28px rgba(4, 10, 24, 0.42),
-      0 0 16px rgba(255, 214, 120, 0.16),
-      inset 0 1px 0 rgba(255, 244, 214, 0.26);
-  }
-  50% {
-    box-shadow:
-      0 10px 28px rgba(4, 10, 24, 0.42),
-      0 0 26px rgba(255, 222, 138, 0.34),
-      inset 0 1px 0 rgba(255, 244, 214, 0.38);
-  }
+.app-shell[data-entered='false'] .slider-shell {
+  pointer-events: none;
 }
 
 /* === Top-right translucent utility buttons === */
@@ -266,6 +346,13 @@ body {
   z-index: 20;
   display: flex;
   gap: 8px;
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  transition:
+    opacity 420ms ease 120ms,
+    visibility 420ms ease 120ms,
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
 }
 
 .pill-btn {
@@ -369,6 +456,12 @@ body {
   align-items: center;
   gap: 8px;
   pointer-events: none;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 420ms ease 120ms,
+    visibility 420ms ease 120ms,
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
 }
 
 .slider-shell {
