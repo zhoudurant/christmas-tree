@@ -1,72 +1,73 @@
 import type { SimulationEvent } from '../engine/types';
 
 const BGM_URL = './audio/bgm-christmas-loop.m4a';
-export const BGM_TARGET_VOLUME = 0.42;
+export const BGM_TARGET_VOLUME = 0.48;
 export const BGM_MIN_GAIN = 0.0001;
-export const BGM_FADE_IN_INITIAL_SEC = 2.8;
+export const BGM_FADE_IN_INITIAL_SEC = 1.8;
 export const BGM_FADE_IN_UNMUTE_SEC = 0.8;
 export const BGM_FADE_OUT_SEC = 0.35;
 export const BGM_FADE_CURVE_SAMPLES = 65;
 export const BGM_FADE_LEAD_TIME_SEC = 0.005;
-export const BGM_FADE_IN_EXPONENT = 2.4;
+export const BGM_FADE_IN_EXPONENT = 1.8;
 export const BGM_FADE_OUT_EXPONENT = 2.0;
 
-export const BELL_LOWPASS_FREQUENCY_HZ = 1500;
+export const BELL_LOWPASS_FREQUENCY_HZ = 1650;
 export const BELL_LOWPASS_Q = 0.707;
-export const BELL_OVERTONE_GAIN_RATIO = 0.12;
+export const BELL_OVERTONE_GAIN_RATIO = 0.11;
 export const BELL_OVERTONE_DECAY_RATIO = 0.35;
 export const BELL_ATTACK_SEC = 0.028;
 export const BELL_OVERTONE_ATTACK_SEC = 0.022;
 export const SPARKLE_THROTTLE_SEC = 0.3;
 
 /**
- * G Major pentatonic {G, A, B, D, E} warm mid/low-mid bell palette (246.94–659.25 Hz),
- * harmonically matched to the measured BGM key (G Major / E Minor, D pedal center)
- * and spectral envelope (96.8% energy in 250–1000 Hz).
+ * {Bb, C, Eb, F, G} pentatonic warm mid/low-mid bell palette (261.63–622.25 Hz),
+ * harmonically matched to "Small Happiness" (Bb Major / Bb Minor / Db Major modulation;
+ * core 4-pillar tones {Bb, C, Eb, F} are 100% diatonic across every section)
+ * and its piano/strings spectral envelope (1–2 kHz warmth at 11.7%).
  */
 export const BELL_PALETTE = {
   circuit_garland: {
-    freqs: [293.66, 329.63] as const, // D4, E4
+    freqs: [261.63, 311.13] as const, // C4, Eb4
     stepSec: 0.09,
-    volumes: [0.065, 0.058] as const,
-    decaySec: 1.0,
-  },
-  circuit_marquee: {
-    freqs: [329.63, 392.0] as const, // E4, G4
-    stepSec: 0.09,
-    volumes: [0.065, 0.06] as const,
+    volumes: [0.062, 0.056] as const,
     decaySec: 1.05,
   },
-  circuit_pavilion: {
-    freqs: [392.0, 440.0] as const, // G4, A4
+  circuit_marquee: {
+    freqs: [311.13, 349.23] as const, // Eb4, F4
     stepSec: 0.09,
-    volumes: [0.064, 0.058] as const,
+    volumes: [0.062, 0.058] as const,
     decaySec: 1.1,
   },
+  circuit_pavilion: {
+    freqs: [349.23, 466.16] as const, // F4, Bb4
+    stepSec: 0.09,
+    volumes: [0.06, 0.056] as const,
+    decaySec: 1.15,
+  },
   circuit_star: {
-    freqs: [493.88, 587.33] as const, // B4, D5
+    freqs: [466.16, 523.25] as const, // Bb4, C5
     stepSec: 0.1,
-    volumes: [0.068, 0.062] as const,
+    volumes: [0.064, 0.058] as const,
     decaySec: 1.35,
   },
   snow_cleared: {
-    freqs: [293.66, 392.0, 493.88, 587.33] as const, // D4, G4, B4, D5
+    freqs: [311.13, 349.23, 466.16, 523.25] as const, // Eb4, F4, Bb4, C5
     stepSec: 0.08,
-    baseVolume: 0.068,
+    baseVolume: 0.064,
     taperPerNote: 0.08,
     decaySec: 1.45,
   },
   fully_lit: {
-    freqs: [246.94, 293.66, 392.0, 440.0, 493.88, 659.25] as const, // B3, D4, G4, A4, B4, E5
+    freqs: [261.63, 311.13, 349.23, 392.0, 466.16, 622.25] as const, // C4, Eb4, F4, G4, Bb4, Eb5
     stepSec: 0.09,
-    baseVolume: 0.06,
+    baseVolume: 0.058,
     taperPerNote: 0.07,
     decaySec: 2.1,
   },
   sparkle_burst: {
-    pool: [392.0, 440.0, 493.88, 587.33, 659.25] as const, // G4, A4, B4, D5, E5
-    volumeScale: 0.026,
-    decaySec: 0.75,
+    pool: [349.23, 392.0, 466.16, 523.25, 622.25] as const, // F4, G4, Bb4, C5, Eb5
+    volumeScale: 0.024,
+    decaySec: 0.78,
     throttleSec: SPARKLE_THROTTLE_SEC,
   },
 } as const;
@@ -98,7 +99,7 @@ interface FallbackFadeState {
 
 /**
  * Evaluates a perceptual S-curve gain value at normalized progress u in [0, 1].
- * - Fade-in:  s = 0.5 - 0.5 * cos(pi * u), g = from + (to - from) * s^2.4
+ * - Fade-in:  s = 0.5 - 0.5 * cos(pi * u), g = from + (to - from) * s^1.8
  * - Fade-out: s = 0.5 + 0.5 * cos(pi * u), g = to + (from - to) * s^2.0
  */
 export function evalPerceptualFadeValue(
@@ -209,7 +210,7 @@ function decodeAudioBufferCompat(ctx: AudioContext, raw: ArrayBuffer): Promise<A
  * Holiday Web Audio soundscape:
  * - Seamless stereo concert-hall background music loop (with perceptual S-curve fade-in/out & gapless trim)
  * - Soft filtered snow-rustle when shaking off snow
- * - Warm G-major pentatonic celesta / harp chimes routed through a 1500 Hz lowpass bus
+ * - Warm {Bb, C, Eb, F, G} pentatonic celesta / harp chimes routed through a 1650 Hz lowpass bus
  * - Unlocks reliably on iOS Safari (including when the physical Silent Switch is on).
  */
 export class HolidaySoundEngine {

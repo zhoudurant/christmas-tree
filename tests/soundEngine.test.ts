@@ -8,6 +8,7 @@ import {
   BELL_OVERTONE_GAIN_RATIO,
   BELL_PALETTE,
   BGM_FADE_CURVE_SAMPLES,
+  BGM_FADE_IN_EXPONENT,
   BGM_FADE_IN_INITIAL_SEC,
   BGM_FADE_IN_UNMUTE_SEC,
   BGM_FADE_LEAD_TIME_SEC,
@@ -293,8 +294,16 @@ function pitchClassFromFreq(freqHz: number): number {
   return ((midi % 12) + 12) % 12;
 }
 
-describe('Perceptual BGM fade curve (Plan 2A)', () => {
-  it('generates a strictly increasing 65-point S-curve with exact endpoints and ultra-soft first 0.3s', () => {
+describe('Perceptual BGM fade curve (Small Happiness calibration)', () => {
+  it('uses calibrated target volume 0.48, 1.8s initial fade, exp 1.8, and preserves unmute/fade-out timings', () => {
+    expect(BGM_TARGET_VOLUME).toBeCloseTo(0.48, 6);
+    expect(BGM_FADE_IN_INITIAL_SEC).toBeCloseTo(1.8, 6);
+    expect(BGM_FADE_IN_EXPONENT).toBeCloseTo(1.8, 6);
+    expect(BGM_FADE_IN_UNMUTE_SEC).toBeCloseTo(0.8, 6);
+    expect(BGM_FADE_OUT_SEC).toBeCloseTo(0.35, 6);
+  });
+
+  it('generates a strictly increasing 65-point S-curve with exact endpoints and smooth piano-intro onset', () => {
     const curve = buildPerceptualFadeCurve(BGM_MIN_GAIN, BGM_TARGET_VOLUME, 'in');
     expect(curve).toBeInstanceOf(Float32Array);
     expect(curve.length).toBe(BGM_FADE_CURVE_SAMPLES);
@@ -305,31 +314,41 @@ describe('Perceptual BGM fade curve (Plan 2A)', () => {
       expect(curve[i]!).toBeGreaterThan(curve[i - 1]!);
     }
 
-    // At t = 0.3s of 2.8s initial fade, gain must stay below -60 dB (0.001) to absorb BGM's loud 0ms start
-    const gainAt03s = evalPerceptualFadeValue(
+    // At t = 0.2s of 1.8s initial fade, gain stays ultra-soft (< -60 dB) for a clickless onset
+    const gainAt02s = evalPerceptualFadeValue(
       BGM_MIN_GAIN,
       BGM_TARGET_VOLUME,
-      0.3 / BGM_FADE_IN_INITIAL_SEC,
+      0.2 / BGM_FADE_IN_INITIAL_SEC,
       'in',
     );
-    const dbAt03s = 20 * Math.log10(gainAt03s);
-    expect(gainAt03s).toBeLessThan(0.001);
-    expect(dbAt03s).toBeLessThan(-60);
+    const dbAt02s = 20 * Math.log10(gainAt02s);
+    expect(gainAt02s).toBeLessThan(0.001);
+    expect(dbAt02s).toBeLessThan(-60);
 
-    // Midpoint (1.4s / 2.8s) rises smoothly around -22 dB (~0.08), far gentler than a linear ramp (0.21)
+    // At t = 0.5s of 1.8s, the gentle solo piano intro emerges smoothly (~0.022 / -33 dB)
+    const gainAt05s = evalPerceptualFadeValue(
+      BGM_MIN_GAIN,
+      BGM_TARGET_VOLUME,
+      0.5 / BGM_FADE_IN_INITIAL_SEC,
+      'in',
+    );
+    expect(gainAt05s).toBeGreaterThan(0.015);
+    expect(gainAt05s).toBeLessThan(0.03);
+
+    // Midpoint (0.9s / 1.8s) rises smoothly around ~0.138 (-17.2 dB), gentler than linear (0.24)
     const gainAtMid = evalPerceptualFadeValue(BGM_MIN_GAIN, BGM_TARGET_VOLUME, 0.5, 'in');
-    expect(gainAtMid).toBeGreaterThan(0.06);
-    expect(gainAtMid).toBeLessThan(0.11);
+    expect(gainAtMid).toBeGreaterThan(0.12);
+    expect(gainAtMid).toBeLessThan(0.16);
 
-    // 75% (2.1s / 2.8s) swells cleanly toward target
+    // 75% (1.35s / 1.8s) swells cleanly toward 0.48 target (~0.361)
     const gainAtThreeQuarter = evalPerceptualFadeValue(
       BGM_MIN_GAIN,
       BGM_TARGET_VOLUME,
       0.75,
       'in',
     );
-    expect(gainAtThreeQuarter).toBeGreaterThan(0.24);
-    expect(gainAtThreeQuarter).toBeLessThan(0.32);
+    expect(gainAtThreeQuarter).toBeGreaterThan(0.33);
+    expect(gainAtThreeQuarter).toBeLessThan(0.39);
   });
 
   it('generates a strictly decreasing fade-out curve clamped cleanly to endpoint', () => {
@@ -383,7 +402,7 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     vi.useRealTimers();
   });
 
-  it('keeps BGM silent while suspended, starts a 2.8s fade once running, and ignores duplicate unlock/statechange', async () => {
+  it('keeps BGM silent while suspended, starts a 1.8s fade once running, and ignores duplicate unlock/statechange', async () => {
     installMockAudioEnv({ initialState: 'suspended', autoResolveResume: false });
 
     const engine = new HolidaySoundEngine();
@@ -426,7 +445,7 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
       6,
     );
 
-    // 3. Repeated statechange / unlock() / setMuted(false) during active 2.8s fade must NOT interrupt it
+    // 3. Repeated statechange / unlock() / setMuted(false) during active 1.8s fade must NOT interrupt it
     mockCtx.currentTime = 0.6;
     mockCtx.emitStateChange('running');
     engine.unlock();
@@ -454,8 +473,8 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     await flushMicrotasks();
 
     const bgmGain = mockCtx.gainNodes[0]!;
-    // Mid-way through initial 2.8s fade at t = 1.405s (progress = 0.5)
-    mockCtx.currentTime = 1.405;
+    // Mid-way through initial 1.8s fade at t = 0.905s (progress = 0.5)
+    mockCtx.currentTime = 0.905;
     engine.setMuted(true);
 
     const curves = bgmGain.gain.calls.filter(
@@ -586,17 +605,17 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     engine.unlock();
     await flushMicrotasks();
 
-    // Initial volume must start at 0 before ramping up over 2.8s
+    // Initial volume must start at 0 before ramping up over 1.8s
     expect(volumeHistory[0]).toBe(0);
     expect(paused).toBe(false);
 
-    nowValue = 1400;
+    nowValue = 900;
     vi.advanceTimersByTime(16);
     const midVol = volumeHistory[volumeHistory.length - 1]!;
-    expect(midVol).toBeGreaterThan(0.06);
-    expect(midVol).toBeLessThan(0.11);
+    expect(midVol).toBeGreaterThan(0.12);
+    expect(midVol).toBeLessThan(0.16);
 
-    nowValue = 2900;
+    nowValue = 1900;
     vi.advanceTimersByTime(16);
     expect(volumeHistory[volumeHistory.length - 1]).toBeCloseTo(BGM_TARGET_VOLUME, 4);
 
@@ -604,11 +623,11 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     engine.setMuted(true);
     expect(pauseCount).toBe(0);
 
-    nowValue = 3075;
+    nowValue = 2075;
     vi.advanceTimersByTime(16);
     expect(paused).toBe(false);
 
-    nowValue = 3300;
+    nowValue = 2300;
     vi.advanceTimersByTime(16);
     expect(pauseCount).toBe(1);
     expect(paused).toBe(true);
@@ -663,16 +682,57 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     expect(curvesAfterReturn).toHaveLength(3);
     expect(curvesAfterReturn[2]!.duration).toBeCloseTo(BGM_FADE_IN_UNMUTE_SEC, 6);
   });
+
+  it('trims 50ms leading breath silence cleanly via 60ms edge scan without clipping body or 1.2s tail fade-out', async () => {
+    installMockAudioEnv({ initialState: 'running', autoResolveResume: true });
+
+    const sr = 44100;
+    const totalSec = 3; // representative buffer with 50ms leading silence & 1.2s cosine fade-out
+    const totalSamples = sr * totalSec;
+    const buf = new MockAudioBuffer(2, totalSamples, sr);
+    const ch0 = buf.getChannelData(0);
+    const leadSamples = Math.floor(sr * 0.05); // 50ms leading silence
+    const tailFadeSamples = Math.floor(sr * 1.2); // 1.2s cosine fade-out
+    const tailFadeStart = totalSamples - tailFadeSamples;
+
+    for (let i = 0; i < totalSamples; i++) {
+      if (i < leadSamples) {
+        ch0[i] = 0.00003; // ~ -90 dBFS priming silence
+      } else if (i >= tailFadeStart) {
+        const u = (i - tailFadeStart) / (tailFadeSamples - 1);
+        ch0[i] = 0.15 * 0.5 * (1 + Math.cos(Math.PI * u));
+      } else {
+        ch0[i] = 0.15;
+      }
+    }
+
+    const engine = new HolidaySoundEngine();
+    (engine as unknown as { bgmBuffer: AudioBuffer }).bgmBuffer = buf as unknown as AudioBuffer;
+
+    mockCtx.currentTime = 0;
+    engine.unlock();
+    await flushMicrotasks();
+
+    const bgmSrc = mockCtx.bufferSources.find((s) => s.loop);
+    expect(bgmSrc).toBeDefined();
+    // Skips 50ms leading silence precisely without cutting into the piano onset
+    expect(bgmSrc!.loopStart).toBeCloseTo(0.05, 4);
+    // Trailing edge scan is capped at 60ms, preserving >1.14s of the 1.2s tail fade-out
+    expect(bgmSrc!.loopEnd).toBeGreaterThanOrEqual(totalSec - 0.061);
+    expect(bgmSrc!.loopEnd).toBeLessThanOrEqual(totalSec);
+  });
 });
 
-describe('Warm G Major pentatonic bell palette & 1500 Hz lowpass bus (Plan 3A)', () => {
+describe('Warm {Bb, C, Eb, F, G} pentatonic bell palette & 1650 Hz lowpass bus (Small Happiness)', () => {
   const originalAudioContext = (globalThis as Record<string, unknown>).AudioContext;
   const originalOfflineAudioContext = (globalThis as Record<string, unknown>).OfflineAudioContext;
 
   let mockCtx: MockAudioContext;
 
-  // G Major pentatonic pitch classes: D=2, E=4, G=7, A=9, B=11
-  const G_MAJOR_PENTATONIC_PCS = new Set([2, 4, 7, 9, 11]);
+  // {Bb, C, Eb, F, G} pentatonic pitch classes: C=0, Eb=3, F=5, G=7, Bb=10
+  const PENTATONIC_PCS = new Set([10, 0, 3, 5, 7]);
+  // 100% diatonic 4-pillar pitch classes across all sections (incl. Bbm/Db bridge): C=0, Eb=3, F=5, Bb=10
+  const CORE_PILLAR_PCS = new Set([10, 0, 3, 5]);
 
   beforeEach(() => {
     mockCtx = new MockAudioContext({ initialState: 'running', autoResolveResume: true });
@@ -688,26 +748,42 @@ describe('Warm G Major pentatonic bell palette & 1500 Hz lowpass bus (Plan 3A)',
     vi.restoreAllMocks();
   });
 
-  it('keeps every configured bell frequency strictly in G major pentatonic and <= 660 Hz', () => {
-    const allPaletteFreqs: number[] = [
+  it('matches calibrated 1650 Hz lowpass and overtone parameters', () => {
+    expect(BELL_LOWPASS_FREQUENCY_HZ).toBe(1650);
+    expect(BELL_LOWPASS_Q).toBeCloseTo(0.707, 6);
+    expect(BELL_OVERTONE_GAIN_RATIO).toBeCloseTo(0.11, 6);
+    expect(BELL_OVERTONE_DECAY_RATIO).toBeCloseTo(0.35, 6);
+    expect(BELL_ATTACK_SEC).toBeCloseTo(0.028, 6);
+  });
+
+  it('keeps every configured bell frequency strictly in {Bb, C, Eb, F, G}, <= 630 Hz, and 4 circuits + snow_cleared in core 4 pillars {Bb, C, Eb, F}', () => {
+    const corePillarFreqs: number[] = [
       ...BELL_PALETTE.circuit_garland.freqs,
       ...BELL_PALETTE.circuit_marquee.freqs,
       ...BELL_PALETTE.circuit_pavilion.freqs,
       ...BELL_PALETTE.circuit_star.freqs,
       ...BELL_PALETTE.snow_cleared.freqs,
+    ];
+    const allPaletteFreqs: number[] = [
+      ...corePillarFreqs,
       ...BELL_PALETTE.fully_lit.freqs,
       ...BELL_PALETTE.sparkle_burst.pool,
     ];
 
+    expect(corePillarFreqs.length).toBeGreaterThan(0);
+    for (const freq of corePillarFreqs) {
+      expect(CORE_PILLAR_PCS.has(pitchClassFromFreq(freq))).toBe(true);
+    }
+
     expect(allPaletteFreqs.length).toBeGreaterThan(0);
     for (const freq of allPaletteFreqs) {
-      expect(freq).toBeLessThanOrEqual(660);
-      expect(freq).toBeGreaterThanOrEqual(246);
-      expect(G_MAJOR_PENTATONIC_PCS.has(pitchClassFromFreq(freq))).toBe(true);
+      expect(freq).toBeLessThanOrEqual(630);
+      expect(freq).toBeGreaterThanOrEqual(260);
+      expect(PENTATONIC_PCS.has(pitchClassFromFreq(freq))).toBe(true);
     }
   });
 
-  it('routes all bell events through a shared 1500 Hz lowpass filter with pure sine overtones and soft linear attacks', () => {
+  it('routes all bell events through a shared 1650 Hz lowpass filter with pure sine overtones and soft linear attacks', () => {
     const engine = new HolidaySoundEngine();
     mockCtx.currentTime = 1.0;
 
@@ -721,7 +797,7 @@ describe('Warm G Major pentatonic bell palette & 1500 Hz lowpass bus (Plan 3A)',
       { kind: 'sparkle_burst', intensity: 0.8, lateralVelocity: 10 },
     ]);
 
-    // Shared 1500 Hz lowpass filter bus connected to ctx.destination
+    // Shared 1650 Hz lowpass filter bus connected to ctx.destination
     const lowpassFilters = mockCtx.filterNodes.filter((f) => f.type === 'lowpass');
     expect(lowpassFilters).toHaveLength(1);
     const bellBus = lowpassFilters[0]!;
@@ -742,9 +818,14 @@ describe('Warm G Major pentatonic bell palette & 1500 Hz lowpass bus (Plan 3A)',
 
       const fundFreq = fundamental.frequency.value;
       const overFreq = overtone.frequency.value;
-      expect(fundFreq).toBeLessThanOrEqual(660);
-      expect(G_MAJOR_PENTATONIC_PCS.has(pitchClassFromFreq(fundFreq))).toBe(true);
+      expect(fundFreq).toBeLessThanOrEqual(630);
+      expect(PENTATONIC_PCS.has(pitchClassFromFreq(fundFreq))).toBe(true);
       expect(overFreq).toBeCloseTo(fundFreq * 2, 4);
+
+      // First 12 notes (4 circuits + snow_cleared) must strictly stay inside the 4-pillar set {Bb, C, Eb, F}
+      if (i / 2 < 12) {
+        expect(CORE_PILLAR_PCS.has(pitchClassFromFreq(fundFreq))).toBe(true);
+      }
 
       // Signal routing: fundamental -> noteGain -> bellBus; overtone -> overtoneGain -> noteGain
       const noteGain = fundamental.connections[0] as MockGainNode;
@@ -755,7 +836,7 @@ describe('Warm G Major pentatonic bell palette & 1500 Hz lowpass bus (Plan 3A)',
       expect(noteGain.connections).toContain(bellBus);
       expect(noteGain.connections).not.toContain(mockCtx.destination);
 
-      // Soft linear attack (28ms fundamental, 22ms overtone) + fixed 0.12 overtone gain ratio
+      // Soft linear attack (28ms fundamental, 22ms overtone) + fixed 0.11 overtone gain ratio
       const fundLinear = noteGain.gain.calls.find((c) => c.kind === 'linearRampToValueAtTime');
       const fundExp = noteGain.gain.calls.find((c) => c.kind === 'exponentialRampToValueAtTime');
       expect(fundLinear).toBeDefined();
