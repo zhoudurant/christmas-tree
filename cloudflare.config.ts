@@ -4,6 +4,6 @@ export default {
     compatibilityDate: "2026-12-17",
     workersDev: true,
     previewUrls: false,
-    domains: ["tree.zlx.monster"],
+    domains: ["christmas-tree.zlx.monster"],
   },
 };
