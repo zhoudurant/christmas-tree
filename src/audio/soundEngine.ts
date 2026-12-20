@@ -16,9 +16,8 @@ function enablePlaybackAudioSession(): void {
   const nav = navigator as NavigatorWithAudioSession;
   if (!nav.audioSession) return;
   try {
-    if (nav.audioSession.type !== 'playback') {
-      nav.audioSession.type = 'playback';
-    }
+    // Re-assign unconditionally inside user gestures in case a pre-gesture assignment was ignored by Safari
+    nav.audioSession.type = 'playback';
   } catch {
     // Ignore unsupported audioSession transitions
   }
@@ -65,8 +64,11 @@ export class HolidaySoundEngine {
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmGain: GainNode | null = null;
   private fallbackAudio: HTMLAudioElement | null = null;
+  private iosSessionAudio: HTMLAudioElement | null = null;
+  private readonly needsIosSessionKick: boolean;
   private silentPulsePlayed = false;
-  private iosSessionKicked = false;
+  private iosSessionUnlocked = false;
+  private iosSessionPending = false;
   private muted = false;
   private pageHidden = false;
   private lastSnowSoundAt = 0;
@@ -74,6 +76,17 @@ export class HolidaySoundEngine {
 
   constructor() {
     enablePlaybackAudioSession();
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const maxTouch = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0;
+    this.needsIosSessionKick = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && maxTouch > 1);
+    if (this.needsIosSessionKick && typeof Audio !== 'undefined') {
+      const probe = new Audio(SILENT_WAV_DATA_URI);
+      probe.setAttribute('playsinline', '');
+      probe.preload = 'auto';
+      this.iosSessionAudio = probe;
+    } else {
+      this.iosSessionUnlocked = true;
+    }
   }
 
   public preloadBgm(): void {
@@ -90,11 +103,26 @@ export class HolidaySoundEngine {
           this.bgmRawPromise = null;
           return null;
         });
+      void this.predecodeBgmOffline();
     }
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  /**
+   * Returns true once browser audio output is actively running and producing sound (not blocked by autoplay).
+   */
+  public isAudioActive(): boolean {
+    if (this.muted || this.pageHidden) return false;
+    if (this.fallbackAudio && !this.fallbackAudio.paused) return true;
+    return Boolean(
+      this.ctx &&
+        this.ctx.state === 'running' &&
+        (!this.needsIosSessionKick || this.iosSessionUnlocked) &&
+        (this.bgmSource || this.bgmBuffer),
+    );
   }
 
   public setMuted(nextMuted: boolean): void {
@@ -127,16 +155,20 @@ export class HolidaySoundEngine {
     this.preloadBgm();
     if (this.muted || this.pageHidden) return;
 
-    // Fast path when already unlocked and BGM is actively playing
-    if (this.ctx && this.ctx.state === 'running' && (this.bgmSource || this.fallbackAudio)) {
+    // Fast path ONLY when hardware context, playback session, and BGM are all confirmed active
+    if (
+      this.ctx &&
+      this.ctx.state === 'running' &&
+      this.iosSessionUnlocked &&
+      (this.bgmSource || this.fallbackAudio)
+    ) {
       this.syncFallbackAudio();
       return;
     }
 
-    // Promote Safari audio session to playback BEFORE creating/resuming AudioContext
-    // so audio plays even when the iPhone hardware Silent Switch is toggled on.
+    // 1. Promote iOS Safari audio session to 'playback' inside the direct user gesture
+    //    so sound plays even when the iPhone physical Silent Switch is toggled on.
     enablePlaybackAudioSession();
-    this.kickIosAudioSessionOnce();
 
     const ctx = this.ensureContext();
     if (!ctx) {
@@ -144,32 +176,45 @@ export class HolidaySoundEngine {
       return;
     }
 
-    // Play a synchronous 1-sample silent Web Audio pulse inside the direct user gesture
-    // to reliably unlock iOS Safari AudioContext hardware output.
+    // 2. Call ctx.resume() FIRST and synchronously inside the user gesture stack
+    const resumePromise =
+      ctx.state !== 'running'
+        ? ctx.resume().catch(() => {
+            // Will retry on next qualifying gesture
+          })
+        : null;
+
+    // 3. Synchronously play a 1-sample silent Web Audio pulse + start pre-decoded BGM node
+    //    inside the exact same user-gesture call stack so iOS Safari unlocks hardware immediately.
     if (!this.silentPulsePlayed || ctx.state !== 'running') {
       this.playSilentUnlockPulse(ctx);
       this.silentPulsePlayed = true;
     }
 
-    const startOrResume = (): void => {
+    if (this.bgmBuffer) {
+      this.ensureBgmPlaying(ctx);
+    }
+
+    // 4. Kick preloaded silent HTMLAudioElement once to lock in the iOS playback channel
+    this.kickIosAudioSessionOnce();
+
+    // 5. If BGM isn't decoded yet, decode and start as soon as context is running
+    const ensureStarted = (): void => {
       if (this.muted || this.pageHidden) return;
       if (this.bgmBuffer) {
         this.ensureBgmPlaying(ctx);
+        if (ctx.state === 'running') {
+          this.syncBgmGain(0.8);
+        }
       } else {
         void this.decodeAndStartBgm(ctx);
       }
     };
 
-    // Handle both 'suspended' and iOS WebKit's non-standard 'interrupted' state
-    if (ctx.state !== 'running') {
-      void ctx
-        .resume()
-        .then(() => startOrResume())
-        .catch(() => {
-          // Ignore autoplay rejection until next direct user gesture (e.g. touchend/click)
-        });
+    if (resumePromise) {
+      void resumePromise.then(() => ensureStarted());
     } else {
-      startOrResume();
+      ensureStarted();
     }
   }
 
@@ -225,22 +270,54 @@ export class HolidaySoundEngine {
     }
   }
 
-  private kickIosAudioSessionOnce(): void {
-    if (this.iosSessionKicked) return;
-    this.iosSessionKicked = true;
+  private async predecodeBgmOffline(): Promise<void> {
+    if (this.bgmBuffer || this.bgmDecoding) return;
+    const OfflineCtor =
+      window.OfflineAudioContext ??
+      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+        .webkitOfflineAudioContext;
+    if (!OfflineCtor) return;
+
+    this.bgmDecoding = true;
     try {
-      const probe = new Audio(SILENT_WAV_DATA_URI);
-      probe.setAttribute('playsinline', '');
-      probe.preload = 'auto';
-      const playPromise = probe.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          // Allow retry on a subsequent qualifying gesture (e.g. touchend/click)
-          this.iosSessionKicked = false;
-        });
+      const raw = await this.bgmRawPromise;
+      if (!raw || this.bgmBuffer) return;
+      const offline = new OfflineCtor(2, 1, 44100);
+      const decoded = await decodeAudioBufferCompat(offline as unknown as AudioContext, raw.slice(0));
+      this.bgmBuffer = decoded;
+      if (this.ctx && this.ctx.state === 'running' && !this.muted && !this.pageHidden) {
+        this.ensureBgmPlaying(this.ctx);
       }
     } catch {
-      this.iosSessionKicked = false;
+      // Will decode on the live AudioContext once unlocked
+    } finally {
+      this.bgmDecoding = false;
+    }
+  }
+
+  private kickIosAudioSessionOnce(): void {
+    if (this.iosSessionUnlocked || this.iosSessionPending || !this.iosSessionAudio) return;
+    this.iosSessionPending = true;
+    try {
+      const probe = this.iosSessionAudio;
+      probe.currentTime = 0;
+      const playPromise = probe.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            this.iosSessionUnlocked = true;
+            this.iosSessionPending = false;
+          })
+          .catch(() => {
+            // Allow retry on subsequent qualifying gestures (e.g. touchend / pointerup / click)
+            this.iosSessionPending = false;
+          });
+      } else {
+        this.iosSessionUnlocked = true;
+        this.iosSessionPending = false;
+      }
+    } catch {
+      this.iosSessionPending = false;
     }
   }
 

@@ -79,11 +79,13 @@ async function bootstrap(): Promise<void> {
 
   const sound = new HolidaySoundEngine();
   sound.preloadBgm();
-  const unlockAudioFromGesture = (): void => {
+  const unlockAudioFromGesture = (e: Event): void => {
+    // Let muteBtn's own click handler decide whether to unlock or mute without double-toggling
+    if (e.target instanceof Node && muteBtn.contains(e.target)) return;
     sound.unlock();
   };
-  // iOS Safari requires qualifying gesture events (touchend / click / pointerup) rather than pointerdown alone
-  for (const evtName of ['touchstart', 'touchend', 'pointerup', 'click', 'keydown'] as const) {
+  // Cover all qualifying iOS Safari & desktop user-activation gestures
+  for (const evtName of ['pointerdown', 'touchstart', 'touchend', 'pointerup', 'click', 'keydown'] as const) {
     window.addEventListener(evtName, unlockAudioFromGesture, { capture: true, passive: true });
   }
   const slider = new TactileSliderControl(sliderTrack, sliderKnob, () => {
@@ -172,6 +174,15 @@ async function bootstrap(): Promise<void> {
   };
 
   muteBtn.addEventListener('click', () => {
+    // If Safari kept audio locked during an initial drag while the icon still shows unmuted,
+    // a single tap unlocks and starts playback immediately instead of toggling to muted first.
+    if (!sound.isMuted() && !sound.isAudioActive()) {
+      sound.unlock();
+      muteBtn.setAttribute('aria-pressed', 'false');
+      muteBtn.classList.remove('is-muted');
+      muteBtn.setAttribute('aria-label', '音效已开，点击静音');
+      return;
+    }
     const nextMuted = !sound.isMuted();
     sound.setMuted(nextMuted);
     muteBtn.setAttribute('aria-pressed', String(nextMuted));

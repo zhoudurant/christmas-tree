@@ -111,8 +111,26 @@ export class TactileSliderControl {
   }
 
   private bindEvents(): void {
+    this.trackEl.addEventListener(
+      'touchstart',
+      () => {
+        this.onFirstInteract();
+      },
+      { passive: true },
+    );
+
+    this.trackEl.addEventListener(
+      'touchend',
+      () => {
+        this.onFirstInteract();
+      },
+      { passive: true },
+    );
+
     this.trackEl.addEventListener('pointerdown', (e: PointerEvent) => {
-      e.preventDefault();
+      if (e.pointerType === 'mouse') {
+        e.preventDefault();
+      }
       this.markInteracted();
       this.keyboardDriving = false;
       this.isDragging = true;
@@ -139,6 +157,7 @@ export class TactileSliderControl {
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
       this.isDragging = false;
       this.activePointerId = null;
+      this.onFirstInteract();
       try {
         if (this.trackEl.hasPointerCapture(e.pointerId)) {
           this.trackEl.releasePointerCapture(e.pointerId);
