@@ -1,6 +1,7 @@
+import BGM_URL from '../assets/bgm-small-happiness.m4a?url';
 import type { SimulationEvent } from '../engine/types';
 
-const BGM_URL = './audio/bgm-christmas-loop.m4a';
+export { BGM_URL };
 export const BGM_TARGET_VOLUME = 0.48;
 export const BGM_MIN_GAIN = 0.0001;
 export const BGM_FADE_IN_INITIAL_SEC = 1.8;

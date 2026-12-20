@@ -15,6 +15,7 @@ import {
   BGM_FADE_OUT_SEC,
   BGM_MIN_GAIN,
   BGM_TARGET_VOLUME,
+  BGM_URL,
   buildPerceptualFadeCurve,
   evalPerceptualFadeValue,
   HolidaySoundEngine,
@@ -400,6 +401,23 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     globalThis.cancelAnimationFrame = originalCancelRaf;
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('loads BGM via Vite hashed-asset URL instead of legacy unversioned /audio/ path', async () => {
+    installMockAudioEnv({ initialState: 'suspended', autoResolveResume: false });
+
+    expect(typeof BGM_URL).toBe('string');
+    expect(BGM_URL.length).toBeGreaterThan(0);
+    expect(BGM_URL).toContain('bgm-small-happiness');
+    expect(BGM_URL).not.toContain('bgm-christmas-loop');
+    expect(BGM_URL).not.toContain('/audio/');
+
+    const engine = new HolidaySoundEngine();
+    engine.preloadBgm();
+    await flushMicrotasks();
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledWith(BGM_URL);
   });
 
   it('keeps BGM silent while suspended, starts a 1.8s fade once running, and ignores duplicate unlock/statechange', async () => {
