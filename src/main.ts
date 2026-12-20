@@ -226,6 +226,8 @@ async function bootstrap(): Promise<void> {
   let lastSnappedBulbs = '';
   let lastSnowSamples = '';
   let lastCameraAzimuth = '';
+  let lastCameraZoom = '';
+  let lastCameraPan = '';
 
   const syncDomHud = (next: TreeSimulationState): void => {
     const snowCleared = 1 - next.snowRemaining;
@@ -257,7 +259,7 @@ async function bootstrap(): Promise<void> {
     }
 
     telemetryTick++;
-    if (telemetryTick % 30 === 1) {
+    if (telemetryTick % 4 === 1) {
       const stats = stage.getRenderStats();
       const modelReadyStr = String(stats.modelReady);
       const drawCallsStr = String(stats.drawCalls);
@@ -265,6 +267,8 @@ async function bootstrap(): Promise<void> {
       const snappedBulbsStr = String(stats.snappedBulbs);
       const snowSamplesStr = String(stats.snowSamples);
       const cameraAzimuthStr = String(stats.cameraAzimuthDeg);
+      const cameraZoomStr = stats.cameraZoomScale.toFixed(2);
+      const cameraPanStr = `${stats.cameraPanX.toFixed(2)},${stats.cameraPanY.toFixed(2)},${stats.cameraPanZ.toFixed(2)}`;
       if (modelReadyStr !== lastModelReady) {
         lastModelReady = modelReadyStr;
         appShell.dataset.modelReady = modelReadyStr;
@@ -288,6 +292,14 @@ async function bootstrap(): Promise<void> {
       if (cameraAzimuthStr !== lastCameraAzimuth) {
         lastCameraAzimuth = cameraAzimuthStr;
         appShell.dataset.cameraAzimuth = cameraAzimuthStr;
+      }
+      if (cameraZoomStr !== lastCameraZoom) {
+        lastCameraZoom = cameraZoomStr;
+        appShell.dataset.cameraZoom = cameraZoomStr;
+      }
+      if (cameraPanStr !== lastCameraPan) {
+        lastCameraPan = cameraPanStr;
+        appShell.dataset.cameraPan = cameraPanStr;
       }
     }
   };

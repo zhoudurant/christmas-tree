@@ -5,6 +5,24 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { SimulationEvent, TreeSimulationState } from '../engine/types';
 import {
+  applyScreenPanDelta,
+  clampPanVector,
+  createInitialCameraRigState,
+  MAX_ORBIT_AZIMUTH,
+  MAX_ORBIT_ELEVATION,
+  MAX_ZOOM_SCALE,
+  MIN_ORBIT_ELEVATION,
+  MIN_ZOOM_SCALE,
+  resetCameraRigToHome,
+  resolvePointerDragMode,
+  shouldIgnoreSpacePanTarget,
+  shouldSuppressAutoHomeAndParallax,
+  stepCameraRig,
+  type CameraDragMode,
+  type CameraRigState,
+  type SpaceKeyTargetLike,
+} from './cameraControls';
+import {
   loadGlbChristmasTreeAssembly,
   type GlbSceneAssetUrls,
   type GlbTreeAssembly,
@@ -21,14 +39,11 @@ export interface Render3DStats {
   readonly snowSamples: number;
   readonly activeSnowClumps: number;
   readonly cameraAzimuthDeg: number;
+  readonly cameraZoomScale: number;
+  readonly cameraPanX: number;
+  readonly cameraPanY: number;
+  readonly cameraPanZ: number;
 }
-
-const MAX_ORBIT_AZIMUTH = THREE.MathUtils.degToRad(45);
-const MIN_ORBIT_ELEVATION = THREE.MathUtils.degToRad(-4);
-const MAX_ORBIT_ELEVATION = THREE.MathUtils.degToRad(14);
-const MIN_ZOOM_SCALE = 0.36;
-const MAX_ZOOM_SCALE = 1.35;
-const ZOOM_PAN_THRESHOLD = 0.94;
 
 const BLOOM_THRESHOLD = 1.28;
 const BLOOM_STRENGTH_MAX = 0.28;
@@ -126,20 +141,13 @@ export class ChristmasTree3DStage {
   private readonly dayKeyColor = new THREE.Color('#d8e8ff');
   private readonly nightKeyColor = new THREE.Color('#7aa2e8');
 
-  // Interactive ±45° smooth orbit + wheel/pinch zoom + free screen-space pan
-  private targetAzimuth = 0;
-  private currentAzimuth = 0;
-  private targetElevation = THREE.MathUtils.degToRad(3.5);
-  private currentElevation = THREE.MathUtils.degToRad(3.5);
-  private targetZoomScale = 1;
-  private currentZoomScale = 1;
-  private readonly targetPan = new THREE.Vector3(0, 0, 0);
-  private readonly currentPan = new THREE.Vector3(0, 0, 0);
-  private readonly zeroVec = new THREE.Vector3(0, 0, 0);
+  // Interactive ±45° smooth orbit + wheel/pinch zoom + persistent screen-space pan
+  private readonly cameraRig: CameraRigState = createInitialCameraRigState();
   private readonly effectiveTarget = new THREE.Vector3();
-  private readonly panRightVec = new THREE.Vector3();
+  private readonly controlsAbortController = new AbortController();
   private orbitDragging = false;
-  private dragMode: 'orbit' | 'pan' = 'orbit';
+  private dragMode: CameraDragMode = 'orbit';
+  private spacePanActive = false;
   private orbitPointerId: number | null = null;
   private readonly activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDistance: number | null = null;
@@ -148,8 +156,6 @@ export class ChristmasTree3DStage {
   private lastTapTimeMs = 0;
   private lastOrbitX = 0;
   private lastOrbitY = 0;
-  private idleSinceOrbitSec = 0;
-  private orbitLockedForInspection = false;
   private customCameraFocus: { readonly target: THREE.Vector3; readonly distance: number } | null =
     null;
   private parallaxX = 0;
@@ -414,28 +420,28 @@ export class ChristmasTree3DStage {
   }
 
   public setCameraOrbitDeg(azimuthDeg: number, elevationDeg = 4, lock = false): void {
-    this.orbitLockedForInspection = lock;
-    this.targetAzimuth = THREE.MathUtils.clamp(
+    this.cameraRig.orbitLockedForInspection = lock;
+    this.cameraRig.targetAzimuth = THREE.MathUtils.clamp(
       THREE.MathUtils.degToRad(azimuthDeg),
       -MAX_ORBIT_AZIMUTH,
       MAX_ORBIT_AZIMUTH,
     );
-    this.targetElevation = THREE.MathUtils.clamp(
+    this.cameraRig.targetElevation = THREE.MathUtils.clamp(
       THREE.MathUtils.degToRad(elevationDeg),
       MIN_ORBIT_ELEVATION,
       MAX_ORBIT_ELEVATION,
     );
-    this.currentAzimuth = this.targetAzimuth;
-    this.currentElevation = this.targetElevation;
-    this.idleSinceOrbitSec = 0;
+    this.cameraRig.currentAzimuth = this.cameraRig.targetAzimuth;
+    this.cameraRig.currentElevation = this.cameraRig.targetElevation;
+    this.cameraRig.idleSinceOrbitSec = 0;
   }
 
   public setCameraFocusPreset(preset: 'giant-bear' | 'arch-bear'): void {
-    this.orbitLockedForInspection = true;
-    this.targetAzimuth = 0;
-    this.currentAzimuth = 0;
-    this.targetElevation = THREE.MathUtils.degToRad(3.5);
-    this.currentElevation = THREE.MathUtils.degToRad(3.5);
+    this.cameraRig.orbitLockedForInspection = true;
+    this.cameraRig.targetAzimuth = 0;
+    this.cameraRig.currentAzimuth = 0;
+    this.cameraRig.targetElevation = THREE.MathUtils.degToRad(3.5);
+    this.cameraRig.currentElevation = THREE.MathUtils.degToRad(3.5);
     if (preset === 'giant-bear') {
       this.customCameraFocus = {
         target: new THREE.Vector3(1.68, 1.48, 1.02),
@@ -457,7 +463,11 @@ export class ChristmasTree3DStage {
       snappedBulbs: this.assembly?.stats.snappedBulbCount ?? 0,
       snowSamples: this.assembly?.stats.snowSampleCount ?? 0,
       activeSnowClumps: this.particles.getActiveClumpCount(),
-      cameraAzimuthDeg: Number(THREE.MathUtils.radToDeg(this.currentAzimuth).toFixed(1)),
+      cameraAzimuthDeg: Number(THREE.MathUtils.radToDeg(this.cameraRig.currentAzimuth).toFixed(1)),
+      cameraZoomScale: Number(this.cameraRig.currentZoomScale.toFixed(3)),
+      cameraPanX: Number(this.cameraRig.currentPan.x.toFixed(3)),
+      cameraPanY: Number(this.cameraRig.currentPan.y.toFixed(3)),
+      cameraPanZ: Number(this.cameraRig.currentPan.z.toFixed(3)),
     };
   }
 
@@ -580,33 +590,23 @@ export class ChristmasTree3DStage {
     // 5. Update 3D Particle System (continuous snow cascade + powder mist + sparkles)
     this.particles.update(dt, state, this.assembly, snowfallBoost);
 
-    // 6. Smooth ±45° Orbit Camera, Zoom & Screen-Space Pan
-    const isZoomedIn = this.targetZoomScale < ZOOM_PAN_THRESHOLD;
-    if (!this.orbitDragging && this.activePointers.size < 2 && !this.orbitLockedForInspection) {
-      this.idleSinceOrbitSec += dt;
-      if (!isZoomedIn && this.idleSinceOrbitSec > 1.35) {
-        const homeElev = THREE.MathUtils.degToRad(3.5);
-        this.targetAzimuth += (0 - this.targetAzimuth) * Math.min(1, dt * 1.45);
-        this.targetElevation += (homeElev - this.targetElevation) * Math.min(1, dt * 1.45);
-      }
-    }
+    // 6. Smooth ±45° Orbit Camera, Zoom & Persistent Screen-Space Pan
+    stepCameraRig(this.cameraRig, dt, {
+      isDragging: this.orbitDragging,
+      activePointerCount: this.activePointers.size,
+    });
 
-    // Smoothly re-center pan offset when zooming back out to full diorama view
-    if (!isZoomedIn && this.activePointers.size < 2 && !(this.orbitDragging && this.dragMode === 'pan')) {
-      this.targetPan.lerp(this.zeroVec, Math.min(1, dt * 5.0));
-    }
-
-    const damping = Math.min(1, dt * 9.0);
-    this.currentAzimuth += (this.targetAzimuth - this.currentAzimuth) * damping;
-    this.currentElevation += (this.targetElevation - this.currentElevation) * damping;
-    this.currentZoomScale += (this.targetZoomScale - this.currentZoomScale) * damping;
-    this.currentPan.lerp(this.targetPan, damping);
-
-    const az = this.currentAzimuth + (this.orbitLockedForInspection || isZoomedIn ? 0 : this.parallaxX * 0.045);
-    const el = this.currentElevation + (this.orbitLockedForInspection || isZoomedIn ? 0 : this.parallaxY * 0.025);
+    const suppressParallax = shouldSuppressAutoHomeAndParallax(this.cameraRig);
+    const az = this.cameraRig.currentAzimuth + (suppressParallax ? 0 : this.parallaxX * 0.045);
+    const el = this.cameraRig.currentElevation + (suppressParallax ? 0 : this.parallaxY * 0.025);
     const baseTarget = this.customCameraFocus?.target ?? this.lookTarget;
-    this.effectiveTarget.copy(baseTarget).add(this.currentPan);
-    const activeDist = (this.customCameraFocus?.distance ?? this.cameraDistance) * this.currentZoomScale;
+    this.effectiveTarget.set(
+      baseTarget.x + this.cameraRig.currentPan.x,
+      baseTarget.y + this.cameraRig.currentPan.y,
+      baseTarget.z + this.cameraRig.currentPan.z,
+    );
+    const activeDist =
+      (this.customCameraFocus?.distance ?? this.cameraDistance) * this.cameraRig.currentZoomScale;
     const horizDist = Math.cos(el) * activeDist;
 
     this.camera.position.set(
@@ -670,6 +670,7 @@ export class ChristmasTree3DStage {
   }
 
   public dispose(): void {
+    this.controlsAbortController.abort();
     this.assembly?.dispose();
     this.palette.dispose();
     this.particles.dispose();
@@ -682,12 +683,37 @@ export class ChristmasTree3DStage {
   }
 
   private resetViewToHome(): void {
-    this.orbitLockedForInspection = false;
-    this.targetZoomScale = 1;
-    this.targetAzimuth = 0;
-    this.targetElevation = THREE.MathUtils.degToRad(3.5);
-    this.targetPan.set(0, 0, 0);
-    this.idleSinceOrbitSec = 0;
+    resetCameraRigToHome(this.cameraRig);
+  }
+
+  private syncCanvasCursor(): void {
+    const dom = this.renderer.domElement;
+    const isPanning = (this.orbitDragging && this.dragMode === 'pan') || this.spacePanActive;
+    const isOrbiting = this.orbitDragging && this.dragMode === 'orbit';
+    dom.classList.toggle('is-panning', isPanning);
+    dom.classList.toggle('is-grabbing', isOrbiting);
+  }
+
+  private cancelAllPointerInteractions(): void {
+    const dom = this.renderer.domElement;
+    for (const pointerId of this.activePointers.keys()) {
+      try {
+        if (dom.hasPointerCapture(pointerId)) {
+          dom.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    this.activePointers.clear();
+    this.orbitDragging = false;
+    this.orbitPointerId = null;
+    this.dragMode = 'orbit';
+    this.lastPinchDistance = null;
+    this.lastPinchMidX = null;
+    this.lastPinchMidY = null;
+    this.spacePanActive = false;
+    this.syncCanvasCursor();
   }
 
   private getPinchMetrics(): { distance: number; midX: number; midY: number } | null {
@@ -704,26 +730,25 @@ export class ChristmasTree3DStage {
   }
 
   private clampTargetPan(): void {
-    // Expand pan bounds smoothly as user zooms in so the tree, bears, and star stay reachable without losing the scene
-    const zoomFactor = THREE.MathUtils.clamp((1.05 - this.targetZoomScale) / (1.05 - MIN_ZOOM_SCALE), 0.15, 1);
-    const maxHoriz = 3.2 * zoomFactor;
-    const minY = -2.1 * zoomFactor;
-    const maxY = 5.0 * zoomFactor;
-    this.targetPan.x = THREE.MathUtils.clamp(this.targetPan.x, -maxHoriz, maxHoriz);
-    this.targetPan.z = THREE.MathUtils.clamp(this.targetPan.z, -maxHoriz, maxHoriz);
-    this.targetPan.y = THREE.MathUtils.clamp(this.targetPan.y, minY, maxY);
+    this.cameraRig.targetPan = clampPanVector(
+      this.cameraRig.targetPan,
+      this.cameraRig.targetZoomScale,
+    );
   }
 
   private applyScreenPan(dx: number, dy: number): void {
-    const activeDist = (this.customCameraFocus?.distance ?? this.cameraDistance) * this.currentZoomScale;
-    const halfFovRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
-    const worldPerPixel = (2 * activeDist * Math.tan(halfFovRad)) / Math.max(1, window.innerHeight);
-
-    // Camera horizontal right vector in XZ plane so dragging left/right tracks screen space naturally
-    this.panRightVec.set(Math.cos(this.currentAzimuth), 0, -Math.sin(this.currentAzimuth));
-    this.targetPan.addScaledVector(this.panRightVec, -dx * worldPerPixel);
-    this.targetPan.y += dy * worldPerPixel;
-    this.clampTargetPan();
+    const activeDistance =
+      (this.customCameraFocus?.distance ?? this.cameraDistance) * this.cameraRig.currentZoomScale;
+    const viewportHeight = this.renderer.domElement.clientHeight || window.innerHeight;
+    this.cameraRig.targetPan = applyScreenPanDelta(this.cameraRig.targetPan, {
+      dx,
+      dy,
+      azimuthRad: this.cameraRig.currentAzimuth,
+      activeDistance,
+      fovDeg: this.camera.fov,
+      viewportHeight,
+      zoomScale: this.cameraRig.targetZoomScale,
+    });
   }
 
   private markOrbitUsed(): void {
@@ -735,10 +760,90 @@ export class ChristmasTree3DStage {
 
   private bindOrbitControls(): void {
     const dom = this.renderer.domElement;
+    const { signal } = this.controlsAbortController;
 
-    dom.addEventListener('contextmenu', (e: MouseEvent) => {
-      e.preventDefault();
-    });
+    dom.addEventListener(
+      'contextmenu',
+      (e: MouseEvent) => {
+        e.preventDefault();
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      'contextmenu',
+      (e: MouseEvent) => {
+        if (this.orbitDragging && this.dragMode === 'pan') {
+          e.preventDefault();
+        }
+      },
+      { signal },
+    );
+
+    dom.addEventListener(
+      'auxclick',
+      (e: MouseEvent) => {
+        if (e.button === 1 || e.button === 2) {
+          e.preventDefault();
+        }
+      },
+      { signal },
+    );
+
+    dom.addEventListener(
+      'mousedown',
+      (e: MouseEvent) => {
+        // Prevent browser middle-button autoscroll while preserving plain left-button dblclick
+        if (e.button === 1) {
+          e.preventDefault();
+        }
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (e.code !== 'Space' && e.key !== ' ') return;
+        if (shouldIgnoreSpacePanTarget(e.target as SpaceKeyTargetLike | null)) return;
+        e.preventDefault();
+        if (!this.spacePanActive) {
+          this.spacePanActive = true;
+          this.syncCanvasCursor();
+        }
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      'keyup',
+      (e: KeyboardEvent) => {
+        if (e.code !== 'Space' && e.key !== ' ') return;
+        if (this.spacePanActive) {
+          this.spacePanActive = false;
+          this.syncCanvasCursor();
+        }
+      },
+      { signal },
+    );
+
+    window.addEventListener(
+      'blur',
+      () => {
+        this.cancelAllPointerInteractions();
+      },
+      { signal },
+    );
+
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this.cancelAllPointerInteractions();
+        }
+      },
+      { signal },
+    );
 
     dom.addEventListener(
       'wheel',
@@ -746,132 +851,91 @@ export class ChristmasTree3DStage {
         e.preventDefault();
         const clampedDelta = THREE.MathUtils.clamp(e.deltaY, -120, 120);
         const sensitivity = e.ctrlKey ? 0.0085 : 0.0014;
-        this.targetZoomScale = THREE.MathUtils.clamp(
-          this.targetZoomScale * (1 + clampedDelta * sensitivity),
+        this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
+          this.cameraRig.targetZoomScale * (1 + clampedDelta * sensitivity),
           MIN_ZOOM_SCALE,
           MAX_ZOOM_SCALE,
         );
         this.clampTargetPan();
-        this.idleSinceOrbitSec = 0;
+        this.cameraRig.idleSinceOrbitSec = 0;
         this.markOrbitUsed();
       },
-      { passive: false },
+      { passive: false, signal },
     );
 
-    dom.addEventListener('dblclick', () => {
-      this.resetViewToHome();
-    });
+    dom.addEventListener(
+      'dblclick',
+      (e: MouseEvent) => {
+        if (e.button !== 0) return;
+        this.resetViewToHome();
+      },
+      { signal },
+    );
 
-    dom.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
-      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      this.orbitLockedForInspection = false;
-      this.idleSinceOrbitSec = 0;
-      try {
-        dom.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore in synthetic test environments
-      }
-
-      if (this.activePointers.size === 1) {
-        if (e.pointerType !== 'mouse') {
-          const now = performance.now();
-          if (now - this.lastTapTimeMs < 300) {
-            this.resetViewToHome();
-            this.lastTapTimeMs = 0;
-          } else {
-            this.lastTapTimeMs = now;
-          }
+    dom.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+        // Mouse always represents a single pointer; clear stale entries to avoid false pinch state
+        if (e.pointerType === 'mouse') {
+          this.activePointers.clear();
         }
-        const explicitPan = e.button === 2 || e.button === 1 || e.shiftKey;
-        this.dragMode = explicitPan ? 'pan' : 'orbit';
-        this.orbitDragging = true;
-        this.orbitPointerId = e.pointerId;
-        this.lastOrbitX = e.clientX;
-        this.lastOrbitY = e.clientY;
-        this.lastPinchDistance = null;
-        this.lastPinchMidX = null;
-        this.lastPinchMidY = null;
-        dom.classList.add('is-grabbing');
-      } else if (this.activePointers.size === 2) {
-        this.orbitDragging = false;
-        this.orbitPointerId = null;
-        this.lastTapTimeMs = 0;
-        const pinch = this.getPinchMetrics();
-        this.lastPinchDistance = pinch?.distance ?? null;
-        this.lastPinchMidX = pinch?.midX ?? null;
-        this.lastPinchMidY = pinch?.midY ?? null;
-        dom.classList.remove('is-grabbing');
-      }
-    });
-
-    dom.addEventListener('pointermove', (e: PointerEvent) => {
-      if (this.activePointers.has(e.pointerId)) {
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      }
-
-      if (this.activePointers.size >= 2) {
-        const pinch = this.getPinchMetrics();
-        if (pinch) {
-          if (this.lastPinchDistance !== null && pinch.distance > 10) {
-            this.targetZoomScale = THREE.MathUtils.clamp(
-              this.targetZoomScale * (this.lastPinchDistance / pinch.distance),
-              MIN_ZOOM_SCALE,
-              MAX_ZOOM_SCALE,
-            );
-          }
-          if (this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
-            const pdx = pinch.midX - this.lastPinchMidX;
-            const pdy = pinch.midY - this.lastPinchMidY;
-            this.applyScreenPan(pdx, pdy);
-          }
-          this.clampTargetPan();
-          this.idleSinceOrbitSec = 0;
-          this.markOrbitUsed();
-          this.lastPinchDistance = pinch.distance;
-          this.lastPinchMidX = pinch.midX;
-          this.lastPinchMidY = pinch.midY;
-        }
-        return;
-      }
-
-      if (this.orbitDragging) {
-        if (this.orbitPointerId !== null && e.pointerId !== this.orbitPointerId) return;
-        const dx = e.clientX - this.lastOrbitX;
-        const dy = e.clientY - this.lastOrbitY;
-        this.lastOrbitX = e.clientX;
-        this.lastOrbitY = e.clientY;
-        this.idleSinceOrbitSec = 0;
-
-        if (this.dragMode === 'pan') {
-          this.applyScreenPan(dx, dy);
-        } else {
-          this.targetAzimuth = THREE.MathUtils.clamp(
-            this.targetAzimuth - dx * 0.0062,
-            -MAX_ORBIT_AZIMUTH,
-            MAX_ORBIT_AZIMUTH,
-          );
-          this.targetElevation = THREE.MathUtils.clamp(
-            this.targetElevation + dy * 0.0038,
-            MIN_ORBIT_ELEVATION,
-            MAX_ORBIT_ELEVATION,
-          );
+        this.cameraRig.orbitLockedForInspection = false;
+        this.cameraRig.idleSinceOrbitSec = 0;
+        try {
+          dom.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore in synthetic test environments
         }
 
-        if (Math.abs(dx) + Math.abs(dy) > 6) {
+        if (this.activePointers.size === 1) {
+          if (e.pointerType !== 'mouse') {
+            const now = performance.now();
+            if (now - this.lastTapTimeMs < 300) {
+              this.resetViewToHome();
+              this.lastTapTimeMs = 0;
+            } else {
+              this.lastTapTimeMs = now;
+            }
+          }
+          this.dragMode = resolvePointerDragMode({
+            button: e.button,
+            shiftKey: e.shiftKey,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            spacePressed: this.spacePanActive,
+          });
+          if (e.pointerType === 'mouse' && this.dragMode === 'pan') {
+            e.preventDefault();
+          }
+          this.orbitDragging = true;
+          this.orbitPointerId = e.pointerId;
+          this.lastOrbitX = e.clientX;
+          this.lastOrbitY = e.clientY;
+          this.lastPinchDistance = null;
+          this.lastPinchMidX = null;
+          this.lastPinchMidY = null;
+          this.syncCanvasCursor();
+        } else if (this.activePointers.size === 2) {
+          this.orbitDragging = false;
+          this.orbitPointerId = null;
           this.lastTapTimeMs = 0;
-          this.markOrbitUsed();
+          const pinch = this.getPinchMetrics();
+          this.lastPinchDistance = pinch?.distance ?? null;
+          this.lastPinchMidX = pinch?.midX ?? null;
+          this.lastPinchMidY = pinch?.midY ?? null;
+          this.syncCanvasCursor();
         }
-      } else if (e.pointerType === 'mouse') {
-        const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
-        const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
-        this.parallaxX = nx;
-        this.parallaxY = -ny;
-      }
-    });
+      },
+      { signal },
+    );
 
     const release = (e: PointerEvent): void => {
-      this.activePointers.delete(e.pointerId);
+      const hadPointer = this.activePointers.delete(e.pointerId);
+      const wasOrbitPointer = this.orbitPointerId === e.pointerId;
+      if (!hadPointer && !wasOrbitPointer) return;
+
       try {
         if (dom.hasPointerCapture(e.pointerId)) {
           dom.releasePointerCapture(e.pointerId);
@@ -894,16 +958,104 @@ export class ChristmasTree3DStage {
           this.orbitPointerId = remaining[0];
           this.lastOrbitX = remaining[1].x;
           this.lastOrbitY = remaining[1].y;
-          dom.classList.add('is-grabbing');
+          this.syncCanvasCursor();
         }
       } else if (this.activePointers.size === 0) {
         this.orbitDragging = false;
         this.orbitPointerId = null;
-        dom.classList.remove('is-grabbing');
+        this.dragMode = 'orbit';
+        this.syncCanvasCursor();
       }
     };
 
-    dom.addEventListener('pointerup', release);
-    dom.addEventListener('pointercancel', release);
+    let lastHandledMoveEvent: PointerEvent | null = null;
+    const handlePointerMove = (e: PointerEvent): void => {
+      if (e === lastHandledMoveEvent) return;
+      lastHandledMoveEvent = e;
+
+      if (this.orbitDragging && e.pointerType === 'mouse' && e.isTrusted && e.buttons === 0) {
+        release(e);
+        return;
+      }
+
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      if (this.activePointers.size >= 2) {
+        const pinch = this.getPinchMetrics();
+        if (pinch) {
+          if (this.lastPinchDistance !== null && pinch.distance > 10) {
+            this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
+              this.cameraRig.targetZoomScale * (this.lastPinchDistance / pinch.distance),
+              MIN_ZOOM_SCALE,
+              MAX_ZOOM_SCALE,
+            );
+          }
+          if (this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
+            const pdx = pinch.midX - this.lastPinchMidX;
+            const pdy = pinch.midY - this.lastPinchMidY;
+            this.applyScreenPan(pdx, pdy);
+          }
+          this.clampTargetPan();
+          this.cameraRig.idleSinceOrbitSec = 0;
+          this.markOrbitUsed();
+          this.lastPinchDistance = pinch.distance;
+          this.lastPinchMidX = pinch.midX;
+          this.lastPinchMidY = pinch.midY;
+        }
+        return;
+      }
+
+      if (this.orbitDragging) {
+        if (this.orbitPointerId !== null && e.pointerId !== this.orbitPointerId) return;
+        const dx = e.clientX - this.lastOrbitX;
+        const dy = e.clientY - this.lastOrbitY;
+        this.lastOrbitX = e.clientX;
+        this.lastOrbitY = e.clientY;
+        this.cameraRig.idleSinceOrbitSec = 0;
+
+        if (this.dragMode === 'pan') {
+          this.applyScreenPan(dx, dy);
+        } else {
+          this.cameraRig.targetAzimuth = THREE.MathUtils.clamp(
+            this.cameraRig.targetAzimuth - dx * 0.0062,
+            -MAX_ORBIT_AZIMUTH,
+            MAX_ORBIT_AZIMUTH,
+          );
+          this.cameraRig.targetElevation = THREE.MathUtils.clamp(
+            this.cameraRig.targetElevation + dy * 0.0038,
+            MIN_ORBIT_ELEVATION,
+            MAX_ORBIT_ELEVATION,
+          );
+        }
+
+        if (Math.abs(dx) + Math.abs(dy) > 6) {
+          this.lastTapTimeMs = 0;
+          this.markOrbitUsed();
+        }
+      } else if (e.pointerType === 'mouse') {
+        const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+        const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+        this.parallaxX = nx;
+        this.parallaxY = -ny;
+      }
+    };
+
+    dom.addEventListener('pointermove', handlePointerMove, { signal });
+    window.addEventListener(
+      'pointermove',
+      (e: PointerEvent) => {
+        if (this.orbitDragging || this.activePointers.has(e.pointerId)) {
+          handlePointerMove(e);
+        }
+      },
+      { signal },
+    );
+
+    dom.addEventListener('pointerup', release, { signal });
+    dom.addEventListener('pointercancel', release, { signal });
+    window.addEventListener('pointerup', release, { signal });
+    window.addEventListener('pointercancel', release, { signal });
   }
 }

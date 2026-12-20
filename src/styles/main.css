@@ -55,6 +55,10 @@ body {
   cursor: grabbing;
 }
 
+.webgl-stage-canvas.is-panning {
+  cursor: move;
+}
+
 .webgl-fallback {
   position: fixed;
   inset: 0;
