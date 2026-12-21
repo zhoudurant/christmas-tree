@@ -2,7 +2,6 @@ import * as THREE from 'three';
 
 export interface GlbEffectUniforms {
   readonly uSwayRad: { value: number };
-  readonly uBearSwayRad: { value: number };
   readonly uSnowCover: { value: number };
   readonly uLightGarland: { value: number };
   readonly uLightMarquee: { value: number };
@@ -22,7 +21,6 @@ export function createGlbEffectUniforms(
 ): GlbEffectUniforms {
   return {
     uSwayRad: { value: 0 },
-    uBearSwayRad: { value: 0 },
     uSnowCover: { value: 1 },
     uLightGarland: { value: 0 },
     uLightMarquee: { value: 0 },
@@ -37,7 +35,6 @@ export function createGlbEffectUniforms(
 
 const VERTEX_SWAY_CORE = /* glsl */ `
 uniform float uSwayRad;
-uniform float uBearSwayRad;
 uniform float uSnowCover;
 uniform vec2 uTreeAxis;
 uniform float uTreeHeight;
@@ -47,24 +44,8 @@ vec3 applyHolidaySway(vec3 worldPos) {
   float h = clamp(worldPos.y / max(uTreeHeight, 0.001), 0.0, 1.0);
   vec3 p = worldPos;
 
-  // Right-side giant bear upper body gets sympathetic gentle bob while gift box stays firmly grounded
-  float bearMask = smoothstep(uBearZoneX - 0.15, uBearZoneX + 0.35, worldPos.x) *
-                   smoothstep(1.15, 1.55, worldPos.y) *
-                   (1.0 - smoothstep(2.55, 3.05, worldPos.y));
-  if (bearMask > 0.001) {
-    vec2 bearPivot = vec2(uBearZoneX + 1.15, 1.32);
-    float bAng = -uBearSwayRad * 0.72 * bearMask;
-    float cb = cos(bAng);
-    float sb = sin(bAng);
-    vec2 rel = vec2(p.x - bearPivot.x, p.y - bearPivot.y);
-    p.x = bearPivot.x + rel.x * cb - rel.y * sb;
-    p.y = bearPivot.y + rel.x * sb + rel.y * cb;
-  }
-
   // Main tree articulated elastic flex: rock-solid base, supple bending crown & slight 3D twist
-  float treeMask = 1.0 - smoothstep(uBearZoneX - 0.25, uBearZoneX + 0.35, worldPos.x) *
-                         (1.0 - smoothstep(2.45, 3.05, worldPos.y));
-  float bend = pow(h, 1.55) * treeMask;
+  float bend = pow(h, 1.55);
   float angleZ = -uSwayRad * bend * 0.92;
   float cz = cos(angleZ);
   float sz = sin(angleZ);
@@ -88,19 +69,7 @@ vec3 applyHolidaySwayNormal(vec3 worldPos, vec3 worldNormal) {
   float h = clamp(worldPos.y / max(uTreeHeight, 0.001), 0.0, 1.0);
   vec3 n = worldNormal;
 
-  float bearMask = smoothstep(uBearZoneX - 0.15, uBearZoneX + 0.35, worldPos.x) *
-                   smoothstep(1.15, 1.55, worldPos.y) *
-                   (1.0 - smoothstep(2.55, 3.05, worldPos.y));
-  if (bearMask > 0.001) {
-    float bAng = -uBearSwayRad * 0.72 * bearMask;
-    float cb = cos(bAng);
-    float sb = sin(bAng);
-    n.xy = vec2(n.x * cb - n.y * sb, n.x * sb + n.y * cb);
-  }
-
-  float treeMask = 1.0 - smoothstep(uBearZoneX - 0.25, uBearZoneX + 0.35, worldPos.x) *
-                         (1.0 - smoothstep(2.45, 3.05, worldPos.y));
-  float bend = pow(h, 1.55) * treeMask;
+  float bend = pow(h, 1.55);
   float angleZ = -uSwayRad * bend * 0.92;
   float cz = cos(angleZ);
   float sz = sin(angleZ);
@@ -173,6 +142,7 @@ export type HolidayMaterialRole = 'tree-body' | 'plush-bear' | 'text' | 'ornamen
 export interface GlbMaterialPatchOptions {
   readonly enableSnow: boolean;
   readonly enableTextureLights: boolean;
+  readonly enableSway?: boolean; // true for tree/ornaments, false for stationary bears
   readonly snowStrength: number; // 1.0 for main tree Mesh_0, 0.30 for subtle frost cap on HappyChristmas_3D
   readonly cacheKey: string;
   readonly materialRole?: HolidayMaterialRole;
@@ -180,13 +150,13 @@ export interface GlbMaterialPatchOptions {
 
 /**
  * Creates a shared MeshDepthMaterial with identical vertex sway deformation so cast shadows
- * on the snowy plaza sway in exact 1:1 lockstep with the tree and giant bear.
+ * on the snowy plaza sway in exact 1:1 lockstep with the tree.
  */
 export function createHolidayDepthMaterial(uniforms: GlbEffectUniforms): THREE.MeshDepthMaterial {
   const depthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
   });
-  depthMat.customProgramCacheKey = () => 'glb-holiday-sway-depth-v1';
+  depthMat.customProgramCacheKey = () => 'glb-holiday-sway-depth-v2';
   depthMat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -221,12 +191,13 @@ export function patchGlbMaterialWithHolidayEffects(
   options: GlbMaterialPatchOptions,
 ): void {
   const role: HolidayMaterialRole = options.materialRole ?? 'ornament';
-  material.customProgramCacheKey = () => options.cacheKey;
+  const enableSway = options.enableSway !== false;
+  material.customProgramCacheKey = () => `${options.cacheKey}-${enableSway ? 'sway' : 'static'}`;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
     // 1. Vertex shader: compute true pre-sway world coords (for stable snow/light masks),
-    //    apply elastic 3D sway to position + lighting normal, and feed swayed worldPosition into shadowmap_vertex.
+    //    optionally apply elastic 3D sway to position + lighting normal, and feed worldPosition into shadowmap_vertex.
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -248,11 +219,11 @@ export function patchGlbMaterialWithHolidayEffects(
         #endif
         vCustomWorldNormal = normalize(normMat * objectNormal);
 
-        vec3 swayedWorld = applyHolidaySway(rawWorldPos.xyz);
+        vec3 swayedWorld = ${enableSway ? 'applyHolidaySway(rawWorldPos.xyz)' : 'rawWorldPos.xyz'};
 
         // Rotate lighting normal with the bend so directional lighting & specular stay physically accurate
         #ifndef FLAT_SHADED
-          vec3 swayedWorldNormal = applyHolidaySwayNormal(rawWorldPos.xyz, vCustomWorldNormal);
+          vec3 swayedWorldNormal = ${enableSway ? 'applyHolidaySwayNormal(rawWorldPos.xyz, vCustomWorldNormal)' : 'vCustomWorldNormal'};
           vNormal = normalize((viewMatrix * vec4(swayedWorldNormal, 0.0)).xyz);
         #endif
 

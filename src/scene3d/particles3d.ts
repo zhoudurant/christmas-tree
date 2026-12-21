@@ -40,54 +40,32 @@ const SKY_STAR_COUNT = 220;
 const BOKEH_COUNT = 28;
 const MAX_SPARKLES = 130;
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
 /**
  * Mirrors `applyHolidaySway` in `glbShaders.ts` so shed snow clumps and powder mist detach
  * flush from the exact bent/swaying branch surface rather than static rest coordinates.
+ * Stationary bear samples (`isStationaryBear = true`) keep their exact rest coordinates.
  */
 function applySwayToSamplePoint(
   src: THREE.Vector3,
   swayRad: number,
-  bearSwayRad: number,
+  isStationaryBear: boolean,
   landmarks: GlbTreeAssembly['landmarks'],
   out: THREE.Vector3,
 ): THREE.Vector3 {
+  if (isStationaryBear) {
+    return out.copy(src);
+  }
+
   const treeAxisX = landmarks.treeAxisX;
   const treeAxisZ = landmarks.treeAxisZ;
   const treeHeight = Math.max(0.001, landmarks.treeHeight);
-  const bearZoneX = treeAxisX + 1.65;
 
   let px = src.x;
   let py = src.y;
   let pz = src.z;
 
   const h = Math.max(0, Math.min(1, py / treeHeight));
-
-  const bearMask =
-    smoothstep(bearZoneX - 0.15, bearZoneX + 0.35, px) *
-    smoothstep(1.15, 1.55, py) *
-    (1 - smoothstep(2.55, 3.05, py));
-  if (bearMask > 0.001) {
-    const pivotX = bearZoneX + 1.15;
-    const pivotY = 1.32;
-    const bAng = -bearSwayRad * 0.72 * bearMask;
-    const cb = Math.cos(bAng);
-    const sb = Math.sin(bAng);
-    const rx = px - pivotX;
-    const ry = py - pivotY;
-    px = pivotX + rx * cb - ry * sb;
-    py = pivotY + rx * sb + ry * cb;
-  }
-
-  const treeMask =
-    1 -
-    smoothstep(bearZoneX - 0.25, bearZoneX + 0.35, px) *
-      (1 - smoothstep(2.45, 3.05, py));
-  const bend = Math.pow(h, 1.55) * treeMask;
+  const bend = Math.pow(h, 1.55);
   const angleZ = -swayRad * bend * 0.92;
   const cz = Math.cos(angleZ);
   const sz = Math.sin(angleZ);
@@ -354,19 +332,19 @@ export class ParticleSystem3D {
   ): void {
     const { snowSurfaceSamples, landmarks } = assembly;
     const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
-    const bearSwayRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
 
     for (const ev of events) {
       if (ev.kind === 'snow_burst') {
         const samples = snowSurfaceSamples.get(ev.patchId);
         const lateralSpeedX = ev.lateralVelocity * 0.012;
+        const isStationaryBear = ev.patchId === 'bear_hat_box';
         if (samples && samples.length > 0) {
           this.spawnClumpsFromSurfaceSamples(
             samples,
             ev.intensity,
             lateralSpeedX,
             swayRad,
-            bearSwayRad,
+            isStationaryBear,
             landmarks,
           );
           this.spawnPowderFromSurfaceSamples(
@@ -374,7 +352,7 @@ export class ParticleSystem3D {
             Math.max(2, Math.round(2 + ev.intensity * 5)),
             lateralSpeedX,
             swayRad,
-            bearSwayRad,
+            isStationaryBear,
             landmarks,
           );
         } else {
@@ -384,7 +362,6 @@ export class ParticleSystem3D {
             ev.intensity,
             lateralSpeedX,
             swayRad,
-            bearSwayRad,
           );
         }
       } else if (ev.kind === 'snow_cleared') {
@@ -431,7 +408,6 @@ export class ParticleSystem3D {
       );
       if (motionDrive > 0.09) {
         const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
-        const bearSwayRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
         const lateralSpeedX = THREE.MathUtils.clamp(state.swayVelocity * 0.032, -2.4, 2.4);
 
         this.continuousShedCarry += dt * motionDrive * (28 + state.snowRemaining * 42);
@@ -449,12 +425,13 @@ export class ParticleSystem3D {
             if (!patchId) break;
             const samples = assembly.snowSurfaceSamples.get(patchId);
             if (!samples || samples.length === 0) continue;
+            const isStationaryBear = patchId === 'bear_hat_box';
             this.spawnPowderFromSurfaceSamples(
               samples,
               1,
               lateralSpeedX,
               swayRad,
-              bearSwayRad,
+              isStationaryBear,
               assembly.landmarks,
             );
             if (Math.random() < 0.42) {
@@ -463,7 +440,7 @@ export class ParticleSystem3D {
                 0.22 * motionDrive,
                 lateralSpeedX,
                 swayRad,
-                bearSwayRad,
+                isStationaryBear,
                 assembly.landmarks,
               );
             }
@@ -638,7 +615,7 @@ export class ParticleSystem3D {
     intensity: number,
     lateralSpeedX: number,
     swayRad: number,
-    bearSwayRad: number,
+    isStationaryBear: boolean,
     landmarks: GlbTreeAssembly['landmarks'],
   ): void {
     const count = Math.max(1, Math.round(1.5 + intensity * 4.5));
@@ -648,7 +625,7 @@ export class ParticleSystem3D {
       const pt = samples[Math.floor(Math.random() * samples.length)];
       if (!c || !pt) continue;
 
-      const swayed = applySwayToSamplePoint(pt, swayRad, bearSwayRad, landmarks, this.tmpSwayPt);
+      const swayed = applySwayToSamplePoint(pt, swayRad, isStationaryBear, landmarks, this.tmpSwayPt);
       const outX = swayed.x - landmarks.treeAxisX;
       const outZ = swayed.z - landmarks.treeAxisZ;
       const outLen = Math.hypot(outX, outZ) || 1;
@@ -680,7 +657,7 @@ export class ParticleSystem3D {
     count: number,
     lateralSpeedX: number,
     swayRad: number,
-    bearSwayRad: number,
+    isStationaryBear: boolean,
     landmarks: GlbTreeAssembly['landmarks'],
   ): void {
     for (let i = 0; i < count; i++) {
@@ -689,7 +666,7 @@ export class ParticleSystem3D {
       const pt = samples[Math.floor(Math.random() * samples.length)];
       if (!p || !pt) continue;
 
-      const swayed = applySwayToSamplePoint(pt, swayRad, bearSwayRad, landmarks, this.tmpSwayPt);
+      const swayed = applySwayToSamplePoint(pt, swayRad, isStationaryBear, landmarks, this.tmpSwayPt);
       const outX = swayed.x - landmarks.treeAxisX;
       const outZ = swayed.z - landmarks.treeAxisZ;
       const outLen = Math.hypot(outX, outZ) || 1;
@@ -718,10 +695,10 @@ export class ParticleSystem3D {
     intensity: number,
     lateralSpeedX: number,
     swayRad: number,
-    bearSwayRad: number,
   ): void {
+    const isStationaryBear = patchId === 'bear_hat_box';
     const fallbackOrigin =
-      patchId === 'bear_hat_box'
+      isStationaryBear
         ? landmarks.bearCenter
         : patchId === 'star_cap'
           ? landmarks.starCenter
@@ -731,7 +708,7 @@ export class ParticleSystem3D {
       intensity,
       lateralSpeedX,
       swayRad,
-      bearSwayRad,
+      isStationaryBear,
       landmarks,
     );
   }

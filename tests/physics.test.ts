@@ -201,4 +201,19 @@ describe('Christmas tree shake-to-clear and shake-to-light behavior', () => {
     expect(engaged.state.snowRemaining).toBe(1);
     expect(engaged.events).toHaveLength(0);
   });
+
+  it('keeps bearSwayAngle strictly at 0 while the tree sways vigorously', () => {
+    const dt = 1 / 60;
+    let state = createInitialState();
+    let maxAbsTreeSway = 0;
+    for (let i = 0; i < 180; i++) {
+      const t = i * dt;
+      const pos = Math.sin(t * Math.PI * 2 * 1.6) * 0.85;
+      const res = stepSimulation(state, sanitizeSliderInput(pos, dt, true));
+      state = res.state;
+      maxAbsTreeSway = Math.max(maxAbsTreeSway, Math.abs(state.swayAngle));
+      expect(state.bearSwayAngle).toBe(0);
+    }
+    expect(maxAbsTreeSway).toBeGreaterThan(2.5);
+  });
 });

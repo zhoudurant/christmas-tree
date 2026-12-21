@@ -176,7 +176,6 @@ export class ChristmasTree3DStage {
   private shadowNeedsInitialRender = true;
   private shadowUpdateCooldownSec = 0;
   private lastShadowSwayDeg = 0;
-  private lastShadowBearSwayDeg = 0;
   private displaySnowCover = 1;
 
   constructor(
@@ -480,7 +479,6 @@ export class ChristmasTree3DStage {
     if (this.assembly) {
       const a = this.assembly;
       const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
-      const bearRad = THREE.MathUtils.degToRad(state.bearSwayAngle);
 
       // Smoothly damp shader snow cover so surface snow recedes fluidly alongside falling snow powder & clumps
       if (dt <= 0) {
@@ -494,7 +492,6 @@ export class ChristmasTree3DStage {
 
       // 1. Update shared GLSL shader uniforms (elastic 3D bend + smooth world-normal snow + texture bulbs)
       a.uniforms.uSwayRad.value = swayRad;
-      a.uniforms.uBearSwayRad.value = bearRad;
       a.uniforms.uSnowCover.value = this.displaySnowCover;
       a.uniforms.uLightGarland.value = garland;
       a.uniforms.uLightMarquee.value = marquee;
@@ -551,17 +548,13 @@ export class ChristmasTree3DStage {
       // while snapping immediately on initial load, reset (dt <= 0), or when sway settles
       this.shadowUpdateCooldownSec = Math.max(0, this.shadowUpdateCooldownSec - dt);
       const swayDelta = Math.abs(state.swayAngle - this.lastShadowSwayDeg);
-      const bearDelta = Math.abs(state.bearSwayAngle - this.lastShadowBearSwayDeg);
       const swayThreshold = this.isMobileDevice ? 0.16 : 0.06;
-      const settlingSnap =
-        Math.abs(state.swayVelocity) < 0.6 && (swayDelta > 0.015 || bearDelta > 0.015);
+      const settlingSnap = Math.abs(state.swayVelocity) < 0.6 && swayDelta > 0.015;
       const activeSwayUpdate =
-        this.shadowUpdateCooldownSec <= 0 &&
-        (swayDelta >= swayThreshold || bearDelta >= swayThreshold);
+        this.shadowUpdateCooldownSec <= 0 && swayDelta >= swayThreshold;
       if (this.shadowNeedsInitialRender || dt <= 0 || settlingSnap || activeSwayUpdate) {
         this.renderer.shadowMap.needsUpdate = true;
         this.lastShadowSwayDeg = state.swayAngle;
-        this.lastShadowBearSwayDeg = state.bearSwayAngle;
         this.shadowNeedsInitialRender = false;
         this.shadowUpdateCooldownSec = this.isMobileDevice ? 0.05 : 0.033;
       }

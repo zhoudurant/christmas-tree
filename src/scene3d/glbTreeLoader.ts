@@ -243,7 +243,6 @@ function createRng(seed: number): () => number {
 function appendUpwardSurfacePoints(
   mesh: THREE.Mesh,
   buckets: Map<SnowPatchId, THREE.Vector3[]>,
-  bearZoneX: number,
   forceBearBucket: boolean,
 ): number {
   const geo = mesh.geometry;
@@ -282,7 +281,7 @@ function appendUpwardSurfacePoints(
     if (nrm.y < 0.42) continue;
 
     centroid.copy(a).add(b).add(c).multiplyScalar(1 / 3);
-    const isBear = forceBearBucket || centroid.x > bearZoneX;
+    const isBear = forceBearBucket;
 
     for (const spec of SNOW_BAND_HEIGHT_RANGES) {
       if (spec.bearOnly ? !isBear : isBear) continue;
@@ -1108,9 +1107,6 @@ export async function loadGlbChristmasTreeAssembly(
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = castShadow;
       obj.receiveShadow = true;
-      if (castShadow) {
-        obj.customDepthMaterial = sharedDepthMat;
-      }
       const geo = obj.geometry as THREE.BufferGeometry;
       if (geo.index) {
         totalTriangles += Math.round(geo.index.count / 3);
@@ -1134,8 +1130,9 @@ export async function loadGlbChristmasTreeAssembly(
         patchGlbMaterialWithHolidayEffects(phys, uniforms, {
           enableSnow,
           enableTextureLights: false,
+          enableSway: false,
           snowStrength: enableSnow ? 0.92 : 0,
-          cacheKey: `${cachePrefix}-plush-${matIdx++}-v2`,
+          cacheKey: `${cachePrefix}-plush-${matIdx++}-v3`,
           materialRole: 'plush-bear',
         });
         return phys;
@@ -1177,7 +1174,7 @@ export async function loadGlbChristmasTreeAssembly(
   let snappedMarqueeBulbsMat: THREE.MeshStandardMaterial;
 
   if (bodyMesh) {
-    snowSampleCount += appendUpwardSurfacePoints(bodyMesh, snowSurfaceSamples, bearZoneX, false);
+    snowSampleCount += appendUpwardSurfacePoints(bodyMesh, snowSurfaceSamples, false);
 
     const snapped = buildSurfaceSnapped3DBulbs(
       bodyMesh,
@@ -1202,7 +1199,7 @@ export async function loadGlbChristmasTreeAssembly(
   // Also sample upward snow launch points from the new giant bear's Santa hat & gift box top
   giantBearWrapper.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      snowSampleCount += appendUpwardSurfacePoints(obj, snowSurfaceSamples, bearZoneX, true);
+      snowSampleCount += appendUpwardSurfacePoints(obj, snowSurfaceSamples, true);
     }
   });
 

@@ -216,8 +216,8 @@ export function stepSimulation(
     }
   }
 
-  // Sympathetic gentle secondary sway for the right-hand giant bear
-  const bearSwayAngle = clamp(swayAngle * 0.48 + swayVelocity * 0.015, -3.6, 3.6);
+  // Both bears stay completely stationary while the tree sways
+  const bearSwayAngle = 0;
 
   // Compute meaningful shake work: slow creeping or standing still produces zero work
   const excessSpeed = Math.max(0, absSpeed - config.minShakeSpeed);
