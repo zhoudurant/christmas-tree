@@ -237,14 +237,19 @@ function createRng(seed: number): () => number {
   };
 }
 
+function yieldToNextFrame(): Promise<void> {
+  return new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+}
+
 /**
  * Appends real upward-facing 3D triangle centroids from a mesh into the snow surface sample buckets.
+ * Time-sliced at ~10ms per frame so the top-down gift-wrapping animation stays silky during load.
  */
-function appendUpwardSurfacePoints(
+async function appendUpwardSurfacePoints(
   mesh: THREE.Mesh,
   buckets: Map<SnowPatchId, THREE.Vector3[]>,
   forceBearBucket: boolean,
-): number {
+): Promise<number> {
   const geo = mesh.geometry;
   const posAttr = geo.attributes.position;
   if (!posAttr) return 0;
@@ -264,8 +269,14 @@ function appendUpwardSurfacePoints(
   const centroid = new THREE.Vector3();
   const maxPerBucket = 95;
   let added = 0;
+  let sliceStart = performance.now();
+  let iter = 0;
 
   for (let t = 0; t < triCount; t += stride) {
+    if ((++iter & 2047) === 0 && performance.now() - sliceStart >= 10) {
+      await yieldToNextFrame();
+      sliceStart = performance.now();
+    }
     const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
     const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
     const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
@@ -302,11 +313,11 @@ function appendUpwardSurfacePoints(
 }
 
 /**
- * Raycasts radially inward onto the real GLB tree cone using a single-pass Y-band spatial index
- * to snap delicate 3D HDR glass bulbs flush onto the marquee rings and evergreen boughs
- * (exact same hits as full-mesh Raycaster, ~20x faster with zero main-thread stutter).
+ * Raycasts radially inward onto the real GLB tree cone using a local-space Y-band spatial index
+ * (transforming each ray into mesh-local space avoids ~1.5M per-vertex matrix multiplies) and
+ * time-slices at ~10ms per frame so loading animations never stutter on desktop or mobile.
  */
-function buildSurfaceSnapped3DBulbs(
+async function buildSurfaceSnapped3DBulbs(
   bodyMesh: THREE.Mesh,
   treeAxisX: number,
   treeAxisZ: number,
@@ -315,12 +326,12 @@ function buildSurfaceSnapped3DBulbs(
   uniforms: GlbEffectUniforms,
   geometries: THREE.BufferGeometry[],
   materials: THREE.Material[],
-): {
+): Promise<{
   readonly group: THREE.Group;
   readonly garlandMat: THREE.MeshStandardMaterial;
   readonly marqueeMat: THREE.MeshStandardMaterial;
   readonly count: number;
-} {
+}> {
   const rng = createRng(20261217);
   const group = new THREE.Group();
   const dummy = new THREE.Object3D();
@@ -333,6 +344,12 @@ function buildSurfaceSnapped3DBulbs(
   const posAttr = geo.attributes.position;
   const idxAttr = geo.index;
   const worldMat = bodyMesh.matrixWorld;
+  const invWorldMat = worldMat.clone().invert();
+  const wm = worldMat.elements;
+  const m1 = wm[1]!;
+  const m5 = wm[5]!;
+  const m9 = wm[9]!;
+  const m13 = wm[13]!;
   const triCount = posAttr
     ? idxAttr
       ? Math.floor(idxAttr.count / 3)
@@ -349,18 +366,23 @@ function buildSurfaceSnapped3DBulbs(
   const vB = new THREE.Vector3();
   const vC = new THREE.Vector3();
 
+  let sliceStart = performance.now();
   if (posAttr) {
     for (let t = 0; t < triCount; t++) {
+      if ((t & 4095) === 0 && t > 0 && performance.now() - sliceStart >= 10) {
+        await yieldToNextFrame();
+        sliceStart = performance.now();
+      }
       const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
       const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
       const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
 
-      vA.fromBufferAttribute(posAttr, i0).applyMatrix4(worldMat);
-      vB.fromBufferAttribute(posAttr, i1).applyMatrix4(worldMat);
-      vC.fromBufferAttribute(posAttr, i2).applyMatrix4(worldMat);
+      const y0 = m1 * posAttr.getX(i0) + m5 * posAttr.getY(i0) + m9 * posAttr.getZ(i0) + m13;
+      const y1 = m1 * posAttr.getX(i1) + m5 * posAttr.getY(i1) + m9 * posAttr.getZ(i1) + m13;
+      const y2 = m1 * posAttr.getX(i2) + m5 * posAttr.getY(i2) + m9 * posAttr.getZ(i2) + m13;
 
-      const triMinY = Math.min(vA.y, vB.y, vC.y);
-      const triMaxY = Math.max(vA.y, vB.y, vC.y);
+      const triMinY = Math.min(y0, y1, y2);
+      const triMaxY = Math.max(y0, y1, y2);
       if (triMaxY < minBandY || triMinY > maxBandY) continue;
 
       const b0 = Math.max(0, Math.floor((triMinY - minBandY) / bucketH));
@@ -391,6 +413,7 @@ function buildSurfaceSnapped3DBulbs(
     const cosA = Math.cos(angle);
     ray.origin.set(treeAxisX + sinA * outerR, y, treeAxisZ + cosA * outerR);
     ray.direction.set(-sinA, 0, -cosA);
+    ray.applyMatrix4(invWorldMat);
 
     let bestDistSq = Infinity;
     for (let k = 0; k < bucket.length; k++) {
@@ -399,9 +422,9 @@ function buildSurfaceSnapped3DBulbs(
       const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
       const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
 
-      vA.fromBufferAttribute(posAttr, i0).applyMatrix4(worldMat);
-      vB.fromBufferAttribute(posAttr, i1).applyMatrix4(worldMat);
-      vC.fromBufferAttribute(posAttr, i2).applyMatrix4(worldMat);
+      vA.fromBufferAttribute(posAttr, i0);
+      vB.fromBufferAttribute(posAttr, i1);
+      vC.fromBufferAttribute(posAttr, i2);
 
       if (ray.intersectTriangle(vA, vB, vC, true, hitCandidate)) {
         const dSq = ray.origin.distanceToSquared(hitCandidate);
@@ -413,7 +436,7 @@ function buildSurfaceSnapped3DBulbs(
     }
     if (!Number.isFinite(bestDistSq)) return null;
 
-    const pt = closestPt;
+    const pt = closestPt.applyMatrix4(worldMat);
     // Skip points too far from the tree axis (e.g. hitting the giant right-side bear box)
     const radial = Math.hypot(pt.x - treeAxisX, pt.z - treeAxisZ);
     const maxAllowedR = (1 - Math.min(1, y / treeHeight)) * 2.2 + 0.35;
@@ -462,8 +485,16 @@ function buildSurfaceSnapped3DBulbs(
   }
 
   // 2. Spiral evergreen micro-bulbs draped cleanly across upper & lower foliage tiers
+  if (performance.now() - sliceStart >= 10) {
+    await yieldToNextFrame();
+    sliceStart = performance.now();
+  }
   const spiralCount = 68;
   for (let i = 0; i < spiralCount; i++) {
+    if ((i & 15) === 15 && performance.now() - sliceStart >= 10) {
+      await yieldToNextFrame();
+      sliceStart = performance.now();
+    }
     const t = i / (spiralCount - 1);
     const y = 1.95 + t * (treeHeight * 0.85 - 1.95);
     const a = t * Math.PI * 11 + (rng() - 0.5) * 0.22;
@@ -471,6 +502,10 @@ function buildSurfaceSnapped3DBulbs(
   }
 
   // 3. Real 3D blown-glass ornaments + tiny brass hanging caps snapped onto outer evergreen boughs
+  if (performance.now() - sliceStart >= 10) {
+    await yieldToNextFrame();
+    sliceStart = performance.now();
+  }
   const baubleMatrices: THREE.Matrix4[] = [];
   const baubleCapMatrices: THREE.Matrix4[] = [];
   const baublePalette = [
@@ -481,6 +516,10 @@ function buildSurfaceSnapped3DBulbs(
   ];
   const baubleCount = 44;
   for (let i = 0; i < baubleCount; i++) {
+    if ((i & 15) === 15 && performance.now() - sliceStart >= 10) {
+      await yieldToNextFrame();
+      sliceStart = performance.now();
+    }
     const t = i / (baubleCount - 1);
     const y = 2.05 + t * (treeHeight * 0.81 - 2.05);
     const a = i * 2.39996 + (rng() - 0.5) * 0.18; // golden-angle spiral distribution
@@ -502,6 +541,10 @@ function buildSurfaceSnapped3DBulbs(
   }
 
   // 4. Instanced 3D pine-needle twig clusters breaking up the smooth outer AI cone silhouette
+  if (performance.now() - sliceStart >= 10) {
+    await yieldToNextFrame();
+    sliceStart = performance.now();
+  }
   const twigMatrices: THREE.Matrix4[] = [];
   const twigColors: THREE.Color[] = [];
   const twigPalette = [
@@ -515,6 +558,10 @@ function buildSurfaceSnapped3DBulbs(
   const upAxis = new THREE.Vector3(0, 1, 0);
   const twigQuat = new THREE.Quaternion();
   for (let i = 0; i < twigCount; i++) {
+    if ((i & 15) === 15 && performance.now() - sliceStart >= 10) {
+      await yieldToNextFrame();
+      sliceStart = performance.now();
+    }
     const t = i / (twigCount - 1);
     const y = 1.85 + t * (treeHeight * 0.84 - 1.85);
     const a = i * 2.39996 * 1.618 + (rng() - 0.5) * 0.25;
@@ -764,8 +811,8 @@ export async function loadGlbChristmasTreeAssembly(
     ktx2Loader.dispose();
   }
 
-  // Yield one frame so the loading bar paints cleanly before building scene geometry
-  await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
+  // Yield one frame so the gift-wrapping animation paints smoothly before building scene geometry
+  await yieldToNextFrame();
 
   const root = new THREE.Group();
 
@@ -1062,6 +1109,9 @@ export async function loadGlbChristmasTreeAssembly(
   groundBounce.position.set(treeAxisX + 0.35, 0.012, treeAxisZ + 0.35);
   root.add(groundBounce);
 
+  // Yield between heavy tree assembly and bear mounting so wrapping animation never freezes
+  await yieldToNextFrame();
+
   // =========================================================================
   // 4. MOUNT USER'S 2 NEW GLB BEARS (ARCHWAY BEAR + GIANT BEAR & GIFT BOX)
   // =========================================================================
@@ -1173,10 +1223,15 @@ export async function loadGlbChristmasTreeAssembly(
   let snappedGarlandBulbsMat: THREE.MeshStandardMaterial;
   let snappedMarqueeBulbsMat: THREE.MeshStandardMaterial;
 
-  if (bodyMesh) {
-    snowSampleCount += appendUpwardSurfacePoints(bodyMesh, snowSurfaceSamples, false);
+  // Yield before triangle surface sampling & spatial bulb raycasting
+  await yieldToNextFrame();
 
-    const snapped = buildSurfaceSnapped3DBulbs(
+  if (bodyMesh) {
+    snowSampleCount += await appendUpwardSurfacePoints(bodyMesh, snowSurfaceSamples, false);
+
+    await yieldToNextFrame();
+
+    const snapped = await buildSurfaceSnapped3DBulbs(
       bodyMesh,
       treeAxisX,
       treeAxisZ,
@@ -1197,11 +1252,15 @@ export async function loadGlbChristmasTreeAssembly(
   }
 
   // Also sample upward snow launch points from the new giant bear's Santa hat & gift box top
+  const giantMeshes: THREE.Mesh[] = [];
   giantBearWrapper.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      snowSampleCount += appendUpwardSurfacePoints(obj, snowSurfaceSamples, true);
+      giantMeshes.push(obj);
     }
   });
+  for (const gm of giantMeshes) {
+    snowSampleCount += await appendUpwardSurfacePoints(gm, snowSurfaceSamples, true);
+  }
 
   // =========================================================================
   // 5. CROWNING STAR RADIANCE HALO + REAL 3D WARM POINT LIGHTS

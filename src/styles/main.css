@@ -240,7 +240,7 @@ body {
   transition: opacity 320ms ease;
 }
 
-/* Crossing champagne-gold satin ribbons (grouped tracks prevent midpoint shadow seams) */
+/* Crossing champagne-gold satin ribbons (pure GPU gradient shadows underneath: zero filter rasterization, zero midpoint seams) */
 .gift-ribbons {
   position: absolute;
   inset: 0;
@@ -253,18 +253,39 @@ body {
   pointer-events: none;
 }
 
-.gift-ribbon-track-v {
-  filter: drop-shadow(0 0 14px rgba(18, 2, 6, 0.52));
-}
-
-.gift-ribbon-track-h {
-  filter: drop-shadow(0 6px 16px rgba(16, 2, 5, 0.56));
-}
-
-.gift-ribbon {
+.gift-ribbon,
+.gift-ribbon-shadow {
   position: absolute;
   overflow: hidden;
   will-change: transform, opacity;
+}
+
+.gift-ribbon-shadow-v {
+  left: 50%;
+  width: calc(var(--ribbon-size) + 40px);
+  margin-left: calc((var(--ribbon-size) + 40px) * -0.5);
+  background: linear-gradient(
+    90deg,
+    rgba(16, 2, 5, 0) 0%,
+    rgba(16, 2, 5, 0.56) 22%,
+    rgba(16, 2, 5, 0.56) 78%,
+    rgba(16, 2, 5, 0) 100%
+  );
+  opacity: clamp(0, calc(var(--ribbon-v) * 6), 1);
+}
+
+.gift-ribbon-shadow-h {
+  top: calc(var(--center-y) + 5px);
+  height: calc(var(--ribbon-size) + 42px);
+  margin-top: calc((var(--ribbon-size) + 42px) * -0.5);
+  background: linear-gradient(
+    180deg,
+    rgba(16, 2, 5, 0) 0%,
+    rgba(16, 2, 5, 0.52) 22%,
+    rgba(16, 2, 5, 0.62) 76%,
+    rgba(16, 2, 5, 0) 100%
+  );
+  opacity: clamp(0, calc(var(--ribbon-h) * 6), 1);
 }
 
 /* Vertical satin ribbon (two halves meeting seamlessly at --center-y) */
@@ -421,13 +442,12 @@ body {
   width: 100%;
   height: 100%;
   overflow: visible;
-  filter: drop-shadow(0 12px 24px rgba(18, 2, 6, 0.52));
 }
 
 .bow-shadow {
-  transform-origin: 0px 8px;
-  transform: scale(calc(0.3 + var(--bow-loops) * 0.7));
-  opacity: calc(var(--bow-loops) * 0.92);
+  transform-origin: 0px 10px;
+  transform: scale(calc(0.35 + var(--bow-loops) * 0.78));
+  opacity: calc(var(--bow-loops) * 0.98);
 }
 
 .bow-tails {
@@ -586,19 +606,17 @@ body {
   height: 40px;
   padding: 0 20px;
   border-radius: 999px;
-  border: 1px solid rgba(244, 212, 146, 0.32);
-  background: rgba(34, 6, 13, 0.76);
+  border: 1px solid rgba(244, 212, 146, 0.36);
+  background: linear-gradient(180deg, rgba(46, 8, 17, 0.92) 0%, rgba(28, 4, 10, 0.95) 100%);
   color: #fcefd2;
   font-family: var(--font-ui);
   font-size: 13.5px;
   font-weight: 400;
   letter-spacing: 0.06em;
   white-space: nowrap;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow:
-    0 10px 24px rgba(14, 2, 5, 0.44),
-    inset 0 1px 0 rgba(255, 240, 204, 0.16);
+    0 10px 24px rgba(14, 2, 5, 0.48),
+    inset 0 1px 0 rgba(255, 240, 204, 0.18);
   opacity: 1;
   transform: scale(1);
   transition:
@@ -637,8 +655,8 @@ body {
   border: 1px solid rgba(252, 224, 156, 0.78);
   background: linear-gradient(
     180deg,
-    rgba(66, 13, 24, 0.88) 0%,
-    rgba(39, 7, 15, 0.94) 100%
+    rgba(72, 14, 26, 0.94) 0%,
+    rgba(40, 7, 15, 0.97) 100%
   );
   color: #fff6df;
   font-family: var(--font-ui);
@@ -647,12 +665,10 @@ body {
   letter-spacing: 0.12em;
   text-indent: 0.12em;
   white-space: nowrap;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow:
-    0 12px 28px rgba(16, 2, 5, 0.54),
-    0 0 22px rgba(255, 214, 120, 0.26),
-    inset 0 1px 0 rgba(255, 246, 218, 0.36);
+    0 12px 28px rgba(16, 2, 5, 0.56),
+    0 0 22px rgba(255, 214, 120, 0.28),
+    inset 0 1px 0 rgba(255, 246, 218, 0.38);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-appearance: none;
@@ -802,6 +818,7 @@ body {
 
   .loading-overlay[data-state='unwrapping'] .gift-bow-wrap,
   .loading-overlay[data-state='unwrapping'] .gift-ribbon,
+  .loading-overlay[data-state='unwrapping'] .gift-ribbon-shadow,
   .loading-overlay[data-state='unwrapping'] .gift-lid-surface {
     transform: none;
     transition: opacity 220ms ease;

@@ -58,6 +58,8 @@ async function bootstrap(): Promise<void> {
   let hasEntered = false;
   let loadingState: LoadingOverlayState = 'loading';
   let unwrapTimerId: number | null = null;
+  let unwrapRevealTimerId: number | null = null;
+  let unwrapLidStillOpaque = false;
   let rawDownloadProgress = 0;
   let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
   let lastPercentText = '';
@@ -67,6 +69,11 @@ async function bootstrap(): Promise<void> {
       window.clearTimeout(unwrapTimerId);
       unwrapTimerId = null;
     }
+    if (unwrapRevealTimerId !== null) {
+      window.clearTimeout(unwrapRevealTimerId);
+      unwrapRevealTimerId = null;
+    }
+    unwrapLidStillOpaque = false;
   };
 
   const applyGiftWrapVisuals = (next: GiftWrapProgressState): void => {
@@ -213,7 +220,6 @@ async function bootstrap(): Promise<void> {
     syncMuteButton();
 
     hasEntered = true;
-    appShell.dataset.entered = 'true';
     setLoadingOverlayState('unwrapping');
 
     if (
@@ -225,10 +231,29 @@ async function bootstrap(): Promise<void> {
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     clearUnwrapTimer();
+
+    if (prefersReducedMotion) {
+      appShell.dataset.entered = 'true';
+    } else {
+      // For the first ~95ms of unwrapping, the opaque gift lid still covers 100% of the canvas
+      // while the ribbons peel away and audio unlocks; delay resuming 60fps WebGL + HUD reveal
+      // right until the lid starts lifting so the click frame stays silky smooth.
+      unwrapLidStillOpaque = true;
+      unwrapRevealTimerId = window.setTimeout(() => {
+        unwrapRevealTimerId = null;
+        unwrapLidStillOpaque = false;
+        if (!isContextLost) {
+          appShell.dataset.entered = 'true';
+        }
+      }, 95);
+    }
+
     unwrapTimerId = window.setTimeout(
       () => {
         unwrapTimerId = null;
+        unwrapLidStillOpaque = false;
         if (!isContextLost) {
+          appShell.dataset.entered = 'true';
           hideLoadingOverlay();
         }
       },
@@ -501,8 +526,17 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    stage.render(clampedDt, state, snowfallBoost);
-    syncDomHud(state);
+    // While the opaque full-screen gift-box lid covers 100% of the viewport, skip redundant
+    // background WebGL frames so 100% of CPU/GPU budget goes to silky ribbon wrapping & model decode.
+    const isCoveredByOpaqueGiftLid =
+      unwrapLidStillOpaque ||
+      (!hasEntered &&
+        !skipEntryOverlay &&
+        (loadingState === 'loading' || loadingState === 'ready' || loadingState === 'error'));
+    if (!isCoveredByOpaqueGiftLid) {
+      stage.render(clampedDt, state, snowfallBoost);
+      syncDomHud(state);
+    }
 
     rafId = window.requestAnimationFrame(frame);
   };
@@ -550,6 +584,9 @@ async function bootstrap(): Promise<void> {
         },
       );
       isModelReady = true;
+      // Yield one frame after shader/bloom prewarm before painting the resting snow-covered scene
+      // into the hidden canvas so two heavy GPU passes never stack into a single frame.
+      await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
       stage.render(0, state);
       telemetryTick = 0;
       syncDomHud(state);

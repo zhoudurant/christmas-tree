@@ -169,7 +169,6 @@ export class ChristmasTree3DStage {
   private lastSceneDrawCalls = 0;
   private lastSceneTriangles = 0;
 
-  private readonly isMobile: boolean;
   private readonly isMobileDevice: boolean;
   private readonly onContextStatusChange: ((lost: boolean) => void) | undefined;
   private contextLost = false;
@@ -186,7 +185,6 @@ export class ChristmasTree3DStage {
   ) {
     this.container = container;
     this.onOrbitUsed = onOrbitUsed;
-    this.isMobile = isMobile;
     this.isMobileDevice =
       isMobile || window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
     this.onContextStatusChange = onContextStatusChange;
@@ -253,9 +251,13 @@ export class ChristmasTree3DStage {
 
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
+    const dpr = this.renderer.getPixelRatio();
+    // High-DPI displays (Mac Retina 2x / iPhone) already super-sample edges; using 2x MSAA
+    // instead of 4x halves HalfFloat resolve bandwidth with identical visual crispness.
+    const msaaSamples = isMobile ? 0 : this.isMobileDevice ? 2 : dpr >= 1.5 ? 2 : 4;
     const rt = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: isMobile ? 0 : this.isMobileDevice ? 2 : 4,
+      samples: msaaSamples,
     });
     this.composer = new EffectComposer(this.renderer, rt);
     const renderPass = new RenderPass(this.scene, this.camera);
@@ -356,12 +358,25 @@ export class ChristmasTree3DStage {
     this.shadowNeedsInitialRender = true;
     this.renderer.shadowMap.needsUpdate = true;
 
-    // Pre-compile all WebGL shader programs during the loading screen to eliminate first-interaction hitches
+    // Pre-compile all WebGL shader programs asynchronously (KHR_parallel_shader_compile)
+    // and pre-warm UnrealBloomPass shaders + offscreen FBOs during loading so the very first
+    // light-up frame never hitches for 200-350ms on either desktop or mobile.
     const prevCrystalVis = this.snowCrystal.group.visible;
     const prevStarVis = loaded.starHaloGroup.visible;
+    const prevBloomEnabled = this.bloomPass.enabled;
+    const prevBloomStrength = this.bloomPass.strength;
     this.snowCrystal.group.visible = true;
     loaded.starHaloGroup.visible = true;
-    this.renderer.compile(this.scene, this.camera);
+    await this.renderer.compileAsync(this.scene, this.camera);
+    await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
+
+    this.bloomPass.enabled = true;
+    this.bloomPass.strength = 0.001;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.composer.render();
+
+    this.bloomPass.enabled = prevBloomEnabled;
+    this.bloomPass.strength = prevBloomStrength;
     this.snowCrystal.group.visible = prevCrystalVis;
     loaded.starHaloGroup.visible = prevStarVis;
   }
@@ -387,7 +402,8 @@ export class ChristmasTree3DStage {
 
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
-    const bloomScale = this.isMobile || this.isMobileDevice ? 0.5 : 1;
+    // Soft glow blur is visually indistinguishable at half resolution while cutting bloom fillrate by 75%
+    const bloomScale = 0.5;
     this.bloomPass.resolution.set(
       Math.max(1, Math.round(width * bloomScale)),
       Math.max(1, Math.round(height * bloomScale)),
