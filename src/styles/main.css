@@ -260,6 +260,16 @@ body {
   will-change: transform, opacity;
 }
 
+/* Compositor-thread linear smoothing during loading keeps ribbons butter-smooth on 60/120Hz displays even across brief main-thread ticks */
+.loading-overlay[data-state='loading'] .gift-ribbon,
+.loading-overlay[data-state='loading'] .gift-ribbon-shadow,
+.loading-overlay[data-state='loading'] .bow-tails,
+.loading-overlay[data-state='loading'] .bow-loops,
+.loading-overlay[data-state='loading'] .bow-knot,
+.loading-overlay[data-state='loading'] .bow-shadow {
+  transition: transform 150ms linear, opacity 150ms linear;
+}
+
 .gift-ribbon-shadow-v {
   left: 50%;
   width: calc(var(--ribbon-size) + 40px);
@@ -333,7 +343,7 @@ body {
 
 .gift-ribbon-v-top {
   top: 0;
-  height: calc(var(--center-y) + 0.5px);
+  height: calc(var(--center-y) + 1.5px);
   transform-origin: 50% 0%;
   transform: scaleY(var(--ribbon-v));
 }
@@ -400,7 +410,7 @@ body {
 
 .gift-ribbon-h-left {
   left: 0;
-  width: calc(50% + 0.5px);
+  width: calc(50% + 1.5px);
   transform-origin: 0% 50%;
   transform: scaleX(var(--ribbon-h));
 }

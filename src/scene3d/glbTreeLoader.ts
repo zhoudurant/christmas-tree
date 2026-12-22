@@ -1037,7 +1037,7 @@ export async function loadGlbChristmasTreeAssembly(
           enableSnow: true,
           enableTextureLights: false,
           snowStrength: 0.3, // subtle frost dusting on top of 3D letters so text stays readable
-          cacheKey: `glb-text-${m.name}-v2`,
+          cacheKey: 'glb-text-v2',
           materialRole: 'text',
         });
         return m;
@@ -1054,7 +1054,7 @@ export async function loadGlbChristmasTreeAssembly(
         enableSnow: true,
         enableTextureLights: true,
         snowStrength: 1.0,
-        cacheKey: `glb-body-phys-${phys.name}-v2`,
+        cacheKey: 'glb-body-phys-v2',
         materialRole: 'tree-body',
       });
       return phys;
@@ -1132,7 +1132,6 @@ export async function loadGlbChristmasTreeAssembly(
     rotY: number,
     enableSnow: boolean,
     castShadow: boolean,
-    cachePrefix: string,
   ): THREE.Group => {
     const wrapper = new THREE.Group();
     sceneObj.updateMatrixWorld(true);
@@ -1152,7 +1151,6 @@ export async function loadGlbChristmasTreeAssembly(
     wrapper.updateMatrixWorld(true);
     mountedBearScenes.push(sceneObj);
 
-    let matIdx = 0;
     sceneObj.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = castShadow;
@@ -1182,7 +1180,7 @@ export async function loadGlbChristmasTreeAssembly(
           enableTextureLights: false,
           enableSway: false,
           snowStrength: enableSnow ? 0.92 : 0,
-          cacheKey: `${cachePrefix}-plush-${matIdx++}-v3`,
+          cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
           materialRole: 'plush-bear',
         });
         return phys;
@@ -1200,7 +1198,6 @@ export async function loadGlbChristmasTreeAssembly(
     0,
     false,
     false,
-    'glb-arch-bear',
   );
 
   // 4b. Full giant bear + crisp checkered gift box + candy cane + starburst wands sitting flush on snowy plaza
@@ -1211,7 +1208,6 @@ export async function loadGlbChristmasTreeAssembly(
     -0.22,
     true,
     true,
-    'glb-giant-bear',
   );
 
   const snowSurfaceSamples = new Map<SnowPatchId, THREE.Vector3[]>();

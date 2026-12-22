@@ -59,6 +59,7 @@ async function bootstrap(): Promise<void> {
   let loadingState: LoadingOverlayState = 'loading';
   let unwrapTimerId: number | null = null;
   let unwrapRevealTimerId: number | null = null;
+  let bloomPrewarmTimerId: number | null = null;
   let unwrapLidStillOpaque = false;
   let rawDownloadProgress = 0;
   let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
@@ -72,6 +73,10 @@ async function bootstrap(): Promise<void> {
     if (unwrapRevealTimerId !== null) {
       window.clearTimeout(unwrapRevealTimerId);
       unwrapRevealTimerId = null;
+    }
+    if (bloomPrewarmTimerId !== null) {
+      window.clearTimeout(bloomPrewarmTimerId);
+      bloomPrewarmTimerId = null;
     }
     unwrapLidStillOpaque = false;
   };
@@ -457,6 +462,15 @@ async function bootstrap(): Promise<void> {
       applyGiftWrapVisuals(giftWrapState);
       if (evaluateGiftWrapChannels(giftWrapState).isWrapComplete) {
         showLoadingOverlay('ready');
+        // Once ribbons & bow are settled and waiting for the user's click, silently pre-warm Bloom
+        if (bloomPrewarmTimerId === null) {
+          bloomPrewarmTimerId = window.setTimeout(() => {
+            bloomPrewarmTimerId = null;
+            if (!hasEntered && loadingState === 'ready' && !isContextLost) {
+              stage.prewarmBloom();
+            }
+          }, 380);
+        }
       }
     }
 

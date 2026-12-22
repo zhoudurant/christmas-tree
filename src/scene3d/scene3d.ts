@@ -173,6 +173,7 @@ export class ChristmasTree3DStage {
   private readonly onContextStatusChange: ((lost: boolean) => void) | undefined;
   private contextLost = false;
   private shadowNeedsInitialRender = true;
+  private bloomPrewarmed = false;
   private shadowUpdateCooldownSec = 0;
   private lastShadowSwayDeg = 0;
   private displaySnowCover = 1;
@@ -195,6 +196,7 @@ export class ChristmasTree3DStage {
       powerPreference: 'high-performance',
       alpha: false,
     });
+    this.renderer.debug.checkShaderErrors = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -358,27 +360,106 @@ export class ChristmasTree3DStage {
     this.shadowNeedsInitialRender = true;
     this.renderer.shadowMap.needsUpdate = true;
 
-    // Pre-compile all WebGL shader programs asynchronously (KHR_parallel_shader_compile)
-    // and pre-warm UnrealBloomPass shaders + offscreen FBOs during loading so the very first
-    // light-up frame never hitches for 200-350ms on either desktop or mobile.
+    // Stagger WebGL shader compilation across animation frames (1 unique shader program per frame)
+    // instead of running all 15+ `new WebGLProgram()` calls synchronously in a single 150-300ms block.
+    // This keeps the top-down gift-wrapping ribbon animation locked at 60fps during loading.
+    const yieldFrame = (): Promise<void> =>
+      new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+
     const prevCrystalVis = this.snowCrystal.group.visible;
     const prevStarVis = loaded.starHaloGroup.visible;
     const prevBloomEnabled = this.bloomPass.enabled;
     const prevBloomStrength = this.bloomPass.strength;
     this.snowCrystal.group.visible = true;
     loaded.starHaloGroup.visible = true;
-    await this.renderer.compileAsync(this.scene, this.camera);
-    await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
 
-    this.bloomPass.enabled = true;
-    this.bloomPass.strength = 0.001;
+    const allRenderables: Array<{ readonly obj: THREE.Object3D; readonly prevVisible: boolean }> = [];
+    const seenProgramKeys = new Set<string>();
+    const representativeBatch: THREE.Object3D[] = [];
+
+    loaded.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) && !(obj instanceof THREE.Sprite) && !(obj instanceof THREE.Points)) {
+        return;
+      }
+      allRenderables.push({ obj, prevVisible: obj.visible });
+      const matField = obj.material;
+      const mats = Array.isArray(matField) ? matField : [matField];
+      const key = mats
+        .map((m) => `${m.type}:${m.customProgramCacheKey()}:${obj.receiveShadow ? 1 : 0}`)
+        .join('|');
+      if (!seenProgramKeys.has(key)) {
+        seenProgramKeys.add(key);
+        representativeBatch.push(obj);
+      }
+      obj.visible = false;
+    });
+
+    try {
+      for (const rep of representativeBatch) {
+        rep.visible = true;
+        await this.renderer.compileAsync(this.scene, this.camera);
+        await yieldFrame();
+      }
+    } finally {
+      for (const item of allRenderables) {
+        item.obj.visible = item.prevVisible;
+      }
+    }
+
+    // 1. Stagger GPU texture uploads (2 textures per frame) so 4K KTX2 uploads never stall a frame
+    const seenTextures = new Set<THREE.Texture>();
+    const texturesToInit: THREE.Texture[] = [];
+    loaded.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) && !(obj instanceof THREE.Sprite)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        for (const tex of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap, std.aoMap, std.emissiveMap]) {
+          if (tex && !seenTextures.has(tex)) {
+            seenTextures.add(tex);
+            texturesToInit.push(tex);
+          }
+        }
+      }
+    });
+    for (let i = 0; i < texturesToInit.length; i += 2) {
+      this.renderer.initTexture(texturesToInit[i]!);
+      if (texturesToInit[i + 1]) {
+        this.renderer.initTexture(texturesToInit[i + 1]!);
+      }
+      await yieldFrame();
+    }
+
+    // 2. Final catch-all compile (hits cached programs) + warm shadow map & main pass on its own frame
+    await this.renderer.compileAsync(this.scene, this.camera);
+    await yieldFrame();
+
+    this.bloomPass.enabled = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.composer.render();
+    await yieldFrame();
 
     this.bloomPass.enabled = prevBloomEnabled;
     this.bloomPass.strength = prevBloomStrength;
     this.snowCrystal.group.visible = prevCrystalVis;
     loaded.starHaloGroup.visible = prevStarVis;
+  }
+
+  /**
+   * Silently pre-warms UnrealBloomPass shaders & offscreen FBOs once during the idle `ready`
+   * gift-box state (after ribbons have finished moving) so neither loading nor first light-up hitches.
+   */
+  public prewarmBloom(): void {
+    if (this.bloomPrewarmed || this.contextLost || !this.assembly) return;
+    this.bloomPrewarmed = true;
+    const prevEnabled = this.bloomPass.enabled;
+    const prevStrength = this.bloomPass.strength;
+    this.bloomPass.enabled = true;
+    this.bloomPass.strength = 0.001;
+    this.renderer.shadowMap.needsUpdate = false;
+    this.composer.render();
+    this.bloomPass.enabled = prevEnabled;
+    this.bloomPass.strength = prevStrength;
   }
 
   public resize(): void {
