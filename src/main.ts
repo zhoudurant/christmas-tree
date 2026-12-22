@@ -8,6 +8,12 @@ import {
 } from './engine/physics';
 import type { TreeSimulationState } from './engine/types';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
+import {
+  createInitialGiftWrapState,
+  evaluateGiftWrapChannels,
+  stepGiftWrapProgress,
+  type GiftWrapProgressState,
+} from './ui/giftWrapProgress';
 import { TactileSliderControl } from './ui/sliderControl';
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -18,12 +24,15 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-type LoadingOverlayState = 'loading' | 'ready' | 'error';
+type LoadingOverlayState = 'loading' | 'ready' | 'unwrapping' | 'error';
+
+const UNWRAP_DURATION_MS = 520;
 
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLElement>('appShell');
   const webglStage = requireElement<HTMLElement>('webglStage');
   const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
+  const loadingPercent = requireElement<HTMLElement>('loadingPercent');
   const loadingEnterBtn = requireElement<HTMLButtonElement>('loadingEnterBtn');
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
@@ -48,12 +57,31 @@ async function bootstrap(): Promise<void> {
   let isContextLost = false;
   let hasEntered = false;
   let loadingState: LoadingOverlayState = 'loading';
-  let readyTimerId: number | null = null;
+  let unwrapTimerId: number | null = null;
+  let rawDownloadProgress = 0;
+  let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
+  let lastPercentText = '';
 
-  const clearReadyTimer = (): void => {
-    if (readyTimerId !== null) {
-      window.clearTimeout(readyTimerId);
-      readyTimerId = null;
+  const clearUnwrapTimer = (): void => {
+    if (unwrapTimerId !== null) {
+      window.clearTimeout(unwrapTimerId);
+      unwrapTimerId = null;
+    }
+  };
+
+  const applyGiftWrapVisuals = (next: GiftWrapProgressState): void => {
+    const ch = evaluateGiftWrapChannels(next);
+    const s = loadingOverlay.style;
+    s.setProperty('--ribbon-v', ch.verticalRibbon.toFixed(4));
+    s.setProperty('--ribbon-h', ch.horizontalRibbon.toFixed(4));
+    s.setProperty('--bow-tails', ch.bowTails.toFixed(4));
+    s.setProperty('--bow-loops', ch.bowLoops.toFixed(4));
+    s.setProperty('--bow-knot', ch.bowKnot.toFixed(4));
+
+    const pctText = `${ch.displayPercent}%`;
+    if (pctText !== lastPercentText) {
+      lastPercentText = pctText;
+      loadingPercent.textContent = pctText;
     }
   };
 
@@ -72,11 +100,13 @@ async function bootstrap(): Promise<void> {
     loadingRetryBtn.disabled = !isError;
 
     if (isReady) {
-      loadingOverlay.setAttribute('aria-label', '已加载完成，轻触开启圣诞夜');
+      loadingOverlay.setAttribute('aria-label', '圣诞礼物打包完成，点击领取圣诞礼物');
+    } else if (nextState === 'unwrapping') {
+      loadingOverlay.setAttribute('aria-label', '正在拆开圣诞礼物');
     } else if (isError) {
       loadingOverlay.setAttribute('aria-label', '加载失败，请点击重新加载');
     } else {
-      loadingOverlay.setAttribute('aria-label', '加载中');
+      loadingOverlay.setAttribute('aria-label', '正在打包圣诞礼物');
     }
   };
 
@@ -87,6 +117,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const hideLoadingOverlay = (): void => {
+    clearUnwrapTimer();
     if (
       document.activeElement instanceof HTMLElement &&
       loadingOverlay.contains(document.activeElement)
@@ -102,6 +133,7 @@ async function bootstrap(): Promise<void> {
     loadingRetryBtn.disabled = true;
   };
 
+  applyGiftWrapVisuals(giftWrapState);
   setLoadingOverlayState('loading');
 
   let stage: ChristmasTree3DStage;
@@ -113,7 +145,7 @@ async function bootstrap(): Promise<void> {
       (lost) => {
         isContextLost = lost;
         if (lost) {
-          clearReadyTimer();
+          clearUnwrapTimer();
           // Always revert to pure loading state on WebGL context loss; never re-prompt entry if already entered
           showLoadingOverlay('loading');
         } else if (isModelReady) {
@@ -123,6 +155,13 @@ async function bootstrap(): Promise<void> {
             appShell.dataset.entered = 'true';
             hideLoadingOverlay();
           } else {
+            giftWrapState = {
+              visualProgress: 1,
+              rawDownloadProgress: 1,
+              isModelReady: true,
+              elapsedSec: giftWrapState.elapsedSec,
+            };
+            applyGiftWrapVisuals(giftWrapState);
             showLoadingOverlay('ready');
           }
         }
@@ -175,7 +214,26 @@ async function bootstrap(): Promise<void> {
 
     hasEntered = true;
     appShell.dataset.entered = 'true';
-    hideLoadingOverlay();
+    setLoadingOverlayState('unwrapping');
+
+    if (
+      document.activeElement instanceof HTMLElement &&
+      loadingOverlay.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    clearUnwrapTimer();
+    unwrapTimerId = window.setTimeout(
+      () => {
+        unwrapTimerId = null;
+        if (!isContextLost) {
+          hideLoadingOverlay();
+        }
+      },
+      prefersReducedMotion ? 220 : UNWRAP_DURATION_MS,
+    );
   };
 
   loadingEnterBtn.addEventListener('click', (e) => {
@@ -364,6 +422,19 @@ async function bootstrap(): Promise<void> {
     prevTimestamp = now;
 
     const clampedDt = Math.min(rawDt, 0.05);
+    if (!hasEntered && !skipEntryOverlay && loadingState === 'loading' && !isContextLost) {
+      giftWrapState = stepGiftWrapProgress(
+        giftWrapState,
+        rawDownloadProgress,
+        isModelReady,
+        clampedDt,
+      );
+      applyGiftWrapVisuals(giftWrapState);
+      if (evaluateGiftWrapChannels(giftWrapState).isWrapComplete) {
+        showLoadingOverlay('ready');
+      }
+    }
+
     let snowfallBoost = 0;
     if (isModelReady && hasEntered) {
       if (snowWipeActive) {
@@ -458,16 +529,26 @@ async function bootstrap(): Promise<void> {
 
   const modelDir = isMobileTier ? './models/mobile' : './models';
   const loadSceneModels = async (): Promise<void> => {
-    clearReadyTimer();
+    clearUnwrapTimer();
+    isModelReady = false;
+    rawDownloadProgress = 0;
+    giftWrapState = createInitialGiftWrapState();
+    lastPercentText = '';
+    applyGiftWrapVisuals(giftWrapState);
     showLoadingOverlay('loading');
 
     try {
-      await stage.loadModel({
-        treeUrl: `${modelDir}/happy-christmas.glb`,
-        archBearUrl: `${modelDir}/arch-bear.glb`,
-        giantBearUrl: `${modelDir}/giant-bear.glb`,
-        isMobile: isMobileTier,
-      });
+      await stage.loadModel(
+        {
+          treeUrl: `${modelDir}/happy-christmas.glb`,
+          archBearUrl: `${modelDir}/arch-bear.glb`,
+          giantBearUrl: `${modelDir}/giant-bear.glb`,
+          isMobile: isMobileTier,
+        },
+        (fraction) => {
+          rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
+        },
+      );
       isModelReady = true;
       stage.render(0, state);
       telemetryTick = 0;
@@ -477,20 +558,13 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      readyTimerId = window.setTimeout(() => {
-        readyTimerId = null;
-        if (isContextLost) return;
-
-        if (skipEntryOverlay) {
-          hasEntered = true;
-          appShell.dataset.entered = 'true';
-          hideLoadingOverlay();
-        } else if (!hasEntered) {
-          showLoadingOverlay('ready');
-        }
-      }, 160);
+      if (skipEntryOverlay) {
+        hasEntered = true;
+        appShell.dataset.entered = 'true';
+        hideLoadingOverlay();
+      }
     } catch (err) {
-      clearReadyTimer();
+      clearUnwrapTimer();
       showLoadingOverlay('error');
       console.error('Failed to load GLB model:', err);
     }

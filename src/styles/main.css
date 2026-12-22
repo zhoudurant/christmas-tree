@@ -72,23 +72,30 @@ body {
   line-height: 1.6;
 }
 
-/* === Frosted Holiday Loading & Tap-to-Enter Overlay === */
+/* === Top-Down Luxury Gift-Box Wrapping & Unwrap-to-Enter Overlay === */
 .loading-overlay {
+  --ribbon-v: 0;
+  --ribbon-h: 0;
+  --bow-tails: 0;
+  --bow-loops: 0;
+  --bow-knot: 0;
+  --center-y: 46%;
+  --ribbon-size: clamp(44px, 8.2vmin, 68px);
+
   position: fixed;
   inset: 0;
   z-index: 30;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: radial-gradient(circle at 50% 42%, rgba(28, 43, 68, 0.72), rgba(11, 19, 36, 0.88));
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  overflow: hidden;
   touch-action: manipulation;
   transition: opacity 420ms ease, visibility 420ms ease;
 }
 
 .loading-overlay[data-state='ready']:not(.is-hidden) {
   cursor: pointer;
+}
+
+.loading-overlay[data-state='unwrapping'] {
+  pointer-events: none;
 }
 
 .loading-overlay.is-hidden {
@@ -101,84 +108,551 @@ body {
   pointer-events: none;
 }
 
-.loading-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: min(320px, calc(100vw - 48px));
-  min-height: 120px;
+/* Full-viewport burgundy velvet gift-box lid */
+.gift-lid-surface {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 76% 68% at 50% var(--center-y),
+    #7e1928 0%,
+    #5b0f1d 44%,
+    #3a0711 82%,
+    #220309 100%
+  );
+  box-shadow:
+    inset 0 0 90px rgba(14, 1, 4, 0.65),
+    inset 0 1px 0 rgba(255, 224, 168, 0.14);
+  transform: scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition:
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 380ms ease;
 }
 
-.loading-icon-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transform: translateY(0);
-  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+.gift-lid-pattern {
+  position: absolute;
+  inset: 0;
+  opacity: 0.16;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 224, 166, 0.16) 0 1px,
+      transparent 1px 28px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 224, 166, 0.16) 0 1px,
+      transparent 1px 28px
+    ),
+    repeating-linear-gradient(
+      45deg,
+      rgba(20, 2, 6, 0.24) 0 14px,
+      transparent 14px 28px
+    );
+  mask-image: radial-gradient(ellipse 84% 80% at 50% var(--center-y), #000 32%, rgba(0, 0, 0, 0.42) 100%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 84% 80% at 50% var(--center-y),
+    #000 32%,
+    rgba(0, 0, 0, 0.42) 100%
+  );
 }
 
-.loading-overlay[data-state='ready'] .loading-icon-wrap {
-  transform: translateY(-28px);
+.gift-lid-sheen {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      135deg,
+      rgba(255, 226, 174, 0.09) 0%,
+      rgba(255, 226, 174, 0) 36%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
 }
 
-.loading-overlay[data-state='error'] .loading-icon-wrap {
-  transform: translateY(-24px);
+.gift-lid-frame {
+  position: absolute;
+  inset: clamp(14px, 3vw, 28px);
+  border-radius: 10px;
+  border: 1px solid rgba(238, 200, 126, 0.28);
+  box-shadow:
+    inset 0 0 0 5px rgba(34, 4, 10, 0.22),
+    inset 0 0 0 6px rgba(238, 200, 126, 0.14);
 }
 
-.loading-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  filter: drop-shadow(0 0 18px rgba(255, 224, 130, 0.36));
-  animation: loadingTreePulse 1.8s ease-in-out infinite;
-  transition: filter 420ms ease;
+.gift-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: rgba(246, 214, 146, 0.56);
+  border-style: solid;
+  border-width: 0;
 }
 
-.loading-overlay[data-state='ready'] .loading-icon {
-  filter: drop-shadow(0 0 22px rgba(255, 224, 130, 0.5));
+.gift-corner.corner-tl {
+  top: -1px;
+  left: -1px;
+  border-top-width: 2px;
+  border-left-width: 2px;
+  border-top-left-radius: 10px;
 }
 
-@keyframes loadingTreePulse {
+.gift-corner.corner-tr {
+  top: -1px;
+  right: -1px;
+  border-top-width: 2px;
+  border-right-width: 2px;
+  border-top-right-radius: 10px;
+}
+
+.gift-corner.corner-bl {
+  bottom: -1px;
+  left: -1px;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+  border-bottom-left-radius: 10px;
+}
+
+.gift-corner.corner-br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+  border-bottom-right-radius: 10px;
+}
+
+.gift-center-glow {
+  position: absolute;
+  left: 50%;
+  top: var(--center-y);
+  width: min(460px, 92vw);
+  height: min(460px, 92vw);
+  transform: translate(-50%, -50%) scale(calc(0.65 + var(--bow-knot) * 0.42));
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 224, 148, 0.34) 0%,
+    rgba(232, 176, 86, 0.14) 36%,
+    rgba(232, 176, 86, 0) 70%
+  );
+  opacity: calc(0.18 + var(--bow-knot) * 0.82);
+  will-change: transform, opacity;
+  transition: opacity 320ms ease;
+}
+
+/* Crossing champagne-gold satin ribbons (grouped tracks prevent midpoint shadow seams) */
+.gift-ribbons {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gift-ribbon-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gift-ribbon-track-v {
+  filter: drop-shadow(0 0 14px rgba(18, 2, 6, 0.52));
+}
+
+.gift-ribbon-track-h {
+  filter: drop-shadow(0 6px 16px rgba(16, 2, 5, 0.56));
+}
+
+.gift-ribbon {
+  position: absolute;
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+
+/* Vertical satin ribbon (two halves meeting seamlessly at --center-y) */
+.gift-ribbon-v {
+  left: 50%;
+  width: var(--ribbon-size);
+  margin-left: calc(var(--ribbon-size) * -0.5);
+  background: linear-gradient(
+    90deg,
+    #774f16 0%,
+    #b68534 13%,
+    #e8c373 34%,
+    #fff4d0 50%,
+    #e5be6d 66%,
+    #b18030 87%,
+    #724b14 100%
+  );
+  box-shadow:
+    inset 1px 0 0 rgba(255, 245, 212, 0.45),
+    inset -1px 0 0 rgba(255, 245, 212, 0.45);
+  opacity: clamp(0, calc(var(--ribbon-v) * 6), 1);
+}
+
+.gift-ribbon-v::before,
+.gift-ribbon-v::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(255, 248, 224, 0.65) 0 6px,
+    rgba(122, 82, 22, 0.25) 6px 10px
+  );
+}
+
+.gift-ribbon-v::before {
+  left: 6px;
+}
+
+.gift-ribbon-v::after {
+  right: 6px;
+}
+
+.gift-ribbon-v-top {
+  top: 0;
+  height: calc(var(--center-y) + 0.5px);
+  transform-origin: 50% 0%;
+  transform: scaleY(var(--ribbon-v));
+}
+
+.gift-ribbon-v-top::before,
+.gift-ribbon-v-top::after {
+  background-position: 0 100%;
+}
+
+.gift-ribbon-v-bottom {
+  top: var(--center-y);
+  bottom: 0;
+  transform-origin: 50% 100%;
+  transform: scaleY(var(--ribbon-v));
+}
+
+.gift-ribbon-v-bottom::before,
+.gift-ribbon-v-bottom::after {
+  background-position: 0 0;
+}
+
+/* Horizontal satin ribbon crossing cleanly over the vertical band */
+.gift-ribbon-h {
+  top: var(--center-y);
+  height: var(--ribbon-size);
+  margin-top: calc(var(--ribbon-size) * -0.5);
+  background: linear-gradient(
+    180deg,
+    #774f16 0%,
+    #b68534 13%,
+    #e8c373 34%,
+    #fff4d0 50%,
+    #e5be6d 66%,
+    #b18030 87%,
+    #724b14 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 212, 0.5),
+    inset 0 -1px 0 rgba(255, 245, 212, 0.42);
+  opacity: clamp(0, calc(var(--ribbon-h) * 6), 1);
+}
+
+.gift-ribbon-h::before,
+.gift-ribbon-h::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 248, 224, 0.65) 0 6px,
+    rgba(122, 82, 22, 0.25) 6px 10px
+  );
+}
+
+.gift-ribbon-h::before {
+  top: 6px;
+}
+
+.gift-ribbon-h::after {
+  bottom: 6px;
+}
+
+.gift-ribbon-h-left {
+  left: 0;
+  width: calc(50% + 0.5px);
+  transform-origin: 0% 50%;
+  transform: scaleX(var(--ribbon-h));
+}
+
+.gift-ribbon-h-left::before,
+.gift-ribbon-h-left::after {
+  background-position: 100% 0;
+}
+
+.gift-ribbon-h-right {
+  right: 0;
+  width: 50%;
+  transform-origin: 100% 50%;
+  transform: scaleX(var(--ribbon-h));
+}
+
+.gift-ribbon-h-right::before,
+.gift-ribbon-h-right::after {
+  background-position: 0 0;
+}
+
+/* Central sculpted bow */
+.gift-bow-wrap {
+  position: absolute;
+  left: 50%;
+  top: var(--center-y);
+  width: clamp(196px, 38vmin, 276px);
+  height: clamp(196px, 38vmin, 276px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 280ms ease;
+}
+
+.gift-bow-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 12px 24px rgba(18, 2, 6, 0.52));
+}
+
+.bow-shadow {
+  transform-origin: 0px 8px;
+  transform: scale(calc(0.3 + var(--bow-loops) * 0.7));
+  opacity: calc(var(--bow-loops) * 0.92);
+}
+
+.bow-tails {
+  transform-origin: 0px 4px;
+  transform: scale(calc(0.25 + var(--bow-tails) * 0.75)) translateY(calc((1 - var(--bow-tails)) * -10px));
+  opacity: var(--bow-tails);
+}
+
+.bow-loops {
+  transform-origin: 0px 0px;
+  transform: scale(calc(0.22 + var(--bow-loops) * 0.78));
+  opacity: var(--bow-loops);
+}
+
+.bow-knot {
+  transform-origin: 0px 0px;
+  transform: scale(calc(0.35 + var(--bow-knot) * 0.65));
+  opacity: var(--bow-knot);
+}
+
+.bow-sparkles {
+  opacity: 0;
+  transition: opacity 420ms ease;
+}
+
+.loading-overlay[data-state='ready'] .gift-bow-wrap {
+  animation: giftBowSettle 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.loading-overlay[data-state='ready'] .bow-sparkles {
+  opacity: 1;
+}
+
+.loading-overlay[data-state='ready'] .bow-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: giftSparkTwinkle 2.4s ease-in-out infinite;
+}
+
+.loading-overlay[data-state='ready'] .bow-spark-2 {
+  animation-delay: 0.45s;
+}
+
+.loading-overlay[data-state='ready'] .bow-spark-3 {
+  animation-delay: 0.9s;
+}
+
+.loading-overlay[data-state='ready'] .bow-spark-4 {
+  animation-delay: 1.35s;
+}
+
+.loading-overlay[data-state='ready'] .bow-spark-5 {
+  animation-delay: 1.75s;
+}
+
+@keyframes giftBowSettle {
+  0% {
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+  52% {
+    transform: translate(-50%, -50%) scale(1.055);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes giftSparkTwinkle {
   0%,
   100% {
-    transform: scale(0.95);
-    opacity: 0.86;
+    transform: scale(0.68) rotate(0deg);
+    opacity: 0.48;
   }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.16) rotate(12deg);
     opacity: 1;
   }
 }
 
-.loading-enter-btn {
+/* Light, snappy unwrap transition (2A) when clicking "领取圣诞礼物" */
+.loading-overlay[data-state='unwrapping'] .gift-bow-wrap {
+  transform: translate(-50%, -54%) scale(1.26);
+  opacity: 0;
+  transition:
+    transform 320ms cubic-bezier(0.18, 0.89, 0.32, 1.15),
+    opacity 250ms ease 40ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-ribbon-h-left {
+  transform: translateX(-106%) scaleX(1);
+  opacity: 0;
+  transition:
+    transform 360ms cubic-bezier(0.4, 0, 0.2, 1) 40ms,
+    opacity 260ms ease 90ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-ribbon-h-right {
+  transform: translateX(106%) scaleX(1);
+  opacity: 0;
+  transition:
+    transform 360ms cubic-bezier(0.4, 0, 0.2, 1) 40ms,
+    opacity 260ms ease 90ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-ribbon-v-top {
+  transform: translateY(-106%) scaleY(1);
+  opacity: 0;
+  transition:
+    transform 380ms cubic-bezier(0.4, 0, 0.2, 1) 75ms,
+    opacity 260ms ease 110ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-ribbon-v-bottom {
+  transform: translateY(106%) scaleY(1);
+  opacity: 0;
+  transition:
+    transform 380ms cubic-bezier(0.4, 0, 0.2, 1) 75ms,
+    opacity 260ms ease 110ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-lid-surface {
+  transform: scale(1.07);
+  opacity: 0;
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1) 110ms,
+    opacity 360ms ease 120ms;
+}
+
+.loading-overlay[data-state='unwrapping'] .gift-footer-slot {
+  transform: translate(-50%, 14px);
+  opacity: 0;
+  transition:
+    transform 220ms ease,
+    opacity 200ms ease;
+}
+
+/* Bottom-center slot: morphs smoothly from progress caption into "领取圣诞礼物" button */
+.gift-footer-slot {
   position: absolute;
-  top: calc(50% + 16px);
   left: 50%;
+  bottom: max(42px, calc(env(safe-area-inset-bottom) + 34px));
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  min-width: 236px;
+  min-height: 48px;
+  z-index: 4;
+}
+
+.loading-progress-pill {
+  grid-area: 1 / 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 22px;
+  height: 40px;
+  padding: 0 20px;
   border-radius: 999px;
-  border: 1px solid rgba(247, 222, 158, 0.62);
-  background: rgba(14, 24, 46, 0.68);
+  border: 1px solid rgba(244, 212, 146, 0.32);
+  background: rgba(34, 6, 13, 0.76);
+  color: #fcefd2;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 10px 24px rgba(14, 2, 5, 0.44),
+    inset 0 1px 0 rgba(255, 240, 204, 0.16);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 280ms ease,
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 280ms ease;
+}
+
+.loading-percent {
+  min-width: 3.1ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #ffe39e;
+  font-weight: 500;
+}
+
+.loading-overlay[data-state='ready'] .loading-progress-pill,
+.loading-overlay[data-state='unwrapping'] .loading-progress-pill,
+.loading-overlay[data-state='error'] .loading-progress-pill {
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.92);
+  pointer-events: none;
+}
+
+.loading-enter-btn {
+  grid-area: 1 / 1;
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 46px;
+  padding: 0 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(252, 224, 156, 0.78);
+  background: linear-gradient(
+    180deg,
+    rgba(66, 13, 24, 0.88) 0%,
+    rgba(39, 7, 15, 0.94) 100%
+  );
   color: #fff6df;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
   white-space: nowrap;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow:
-    0 10px 28px rgba(4, 10, 24, 0.42),
-    0 0 20px rgba(255, 214, 120, 0.2),
-    inset 0 1px 0 rgba(255, 244, 214, 0.28);
+    0 12px 28px rgba(16, 2, 5, 0.54),
+    0 0 22px rgba(255, 214, 120, 0.26),
+    inset 0 1px 0 rgba(255, 246, 218, 0.36);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-appearance: none;
@@ -186,7 +660,7 @@ body {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate(-50%, 10px) scale(0.96);
+  transform: scale(0.9);
   transition:
     opacity 220ms ease,
     visibility 220ms ease,
@@ -195,28 +669,55 @@ body {
     background-color 180ms ease;
 }
 
+.loading-enter-btn::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -45%;
+  width: 36%;
+  height: 140%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 244, 214, 0) 0%,
+    rgba(255, 244, 214, 0.28) 50%,
+    rgba(255, 244, 214, 0) 100%
+  );
+  transform: skewX(-22deg);
+  pointer-events: none;
+  opacity: 0;
+}
+
 .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translate(-50%, 0) scale(1);
+  transform: scale(1);
   transition:
-    opacity 460ms ease 90ms,
-    visibility 460ms ease 90ms,
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1) 90ms,
+    opacity 420ms ease 110ms,
+    visibility 420ms ease 110ms,
+    transform 480ms cubic-bezier(0.22, 1, 0.36, 1) 110ms,
     border-color 180ms ease,
     background-color 180ms ease;
   animation: loadingEnterPulse 2.4s ease-in-out infinite;
 }
 
+.loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn::after {
+  opacity: 1;
+  animation: giftButtonShimmer 3.2s ease-in-out 0.6s infinite;
+}
+
 .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn:hover {
-  border-color: rgba(255, 232, 174, 0.84);
-  background: rgba(20, 34, 62, 0.78);
+  border-color: rgba(255, 236, 184, 0.94);
+  background: linear-gradient(
+    180deg,
+    rgba(82, 17, 30, 0.92) 0%,
+    rgba(48, 9, 18, 0.96) 100%
+  );
 }
 
 .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn:active,
 .loading-overlay[data-state='ready']:not(.is-hidden):active .loading-enter-btn {
-  transform: translate(-50%, 0) scale(0.96);
+  transform: scale(0.96);
   transition-duration: 120ms;
   transition-delay: 0ms;
 }
@@ -224,54 +725,54 @@ body {
 .loading-enter-btn:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2px rgba(255, 230, 160, 0.88),
-    0 10px 28px rgba(4, 10, 24, 0.46),
-    0 0 24px rgba(255, 218, 128, 0.34);
+    0 0 0 2px rgba(255, 230, 160, 0.9),
+    0 12px 28px rgba(16, 2, 5, 0.56),
+    0 0 24px rgba(255, 218, 128, 0.4);
 }
 
 .loading-overlay.is-hidden .loading-enter-btn {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate(-50%, 6px) scale(0.97);
-}
-
-.loading-enter-spark {
-  color: #ffe294;
-  font-size: 14px;
-  line-height: 1;
-  text-shadow: 0 0 10px rgba(255, 220, 128, 0.72);
+  transform: scale(0.95);
 }
 
 @keyframes loadingEnterPulse {
   0%,
   100% {
     box-shadow:
-      0 10px 28px rgba(4, 10, 24, 0.42),
-      0 0 16px rgba(255, 214, 120, 0.16),
-      inset 0 1px 0 rgba(255, 244, 214, 0.26);
+      0 12px 28px rgba(16, 2, 5, 0.54),
+      0 0 18px rgba(255, 214, 120, 0.22),
+      inset 0 1px 0 rgba(255, 246, 218, 0.34);
   }
   50% {
     box-shadow:
-      0 10px 28px rgba(4, 10, 24, 0.42),
-      0 0 26px rgba(255, 222, 138, 0.34),
-      inset 0 1px 0 rgba(255, 244, 214, 0.38);
+      0 12px 28px rgba(16, 2, 5, 0.54),
+      0 0 30px rgba(255, 224, 140, 0.42),
+      inset 0 1px 0 rgba(255, 246, 218, 0.48);
+  }
+}
+
+@keyframes giftButtonShimmer {
+  0%,
+  65% {
+    left: -45%;
+  }
+  100% {
+    left: 135%;
   }
 }
 
 .loading-retry-btn {
-  position: absolute;
-  top: calc(50% + 18px);
-  left: 50%;
-  transform: translateX(-50%);
-  height: 36px;
-  padding: 0 20px;
+  grid-area: 1 / 1;
+  height: 40px;
+  padding: 0 22px;
   border-radius: 999px;
   border: 1px solid rgba(255, 224, 150, 0.72);
   background: linear-gradient(135deg, rgba(168, 42, 48, 0.92), rgba(118, 22, 29, 0.96));
   color: #fff6e4;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -284,11 +785,27 @@ body {
 }
 
 .loading-retry-btn:active {
-  transform: translateX(-50%) scale(0.96);
+  transform: scale(0.96);
 }
 
 .loading-retry-btn[hidden] {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-overlay[data-state='ready'] .gift-bow-wrap,
+  .loading-overlay[data-state='ready'] .bow-spark,
+  .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn,
+  .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn::after {
+    animation: none;
+  }
+
+  .loading-overlay[data-state='unwrapping'] .gift-bow-wrap,
+  .loading-overlay[data-state='unwrapping'] .gift-ribbon,
+  .loading-overlay[data-state='unwrapping'] .gift-lid-surface {
+    transform: none;
+    transition: opacity 220ms ease;
+  }
 }
 
 /* === Giant Approaching & Spinning Snowflake Reset Overlay === */
