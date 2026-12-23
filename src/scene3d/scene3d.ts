@@ -487,6 +487,99 @@ export class ChristmasTree3DStage {
   }
 
   /**
+   * Downloads, parses, and GPU-warms a higher-resolution assembly in the background while the
+   * current fast-tier scene stays interactive at 60fps, then atomically swaps it in on a calm frame
+   * with 1:1 shader/light/snow state continuity and immediate disposal of the old assembly.
+   */
+  public async upgradeModelSeamlessly(
+    assets: GlbSceneAssetUrls,
+    getCurrentState: () => TreeSimulationState,
+    shouldDeferSwap: () => boolean,
+  ): Promise<boolean> {
+    const gen = this.loadGeneration;
+    if (this.contextLost || !this.assembly) return false;
+
+    let hdAssembly: GlbTreeAssembly;
+    try {
+      hdAssembly = await loadGlbChristmasTreeAssembly(assets, this.renderer, this.palette);
+    } catch {
+      return false;
+    }
+
+    if (gen !== this.loadGeneration || this.contextLost) {
+      hdAssembly.dispose();
+      return false;
+    }
+
+    const yieldFrame = (): Promise<void> =>
+      new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+
+    // Upload HD textures one per animation frame while the user interacts smoothly
+    const seenTextures = new Set<THREE.Texture>();
+    const texturesToInit: THREE.Texture[] = [];
+    hdAssembly.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) && !(obj instanceof THREE.Sprite)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        for (const tex of [
+          std.map,
+          std.normalMap,
+          std.roughnessMap,
+          std.metalnessMap,
+          std.aoMap,
+          std.emissiveMap,
+        ]) {
+          if (tex && !seenTextures.has(tex)) {
+            seenTextures.add(tex);
+            texturesToInit.push(tex);
+          }
+        }
+      }
+    });
+
+    for (const tex of texturesToInit) {
+      if (gen !== this.loadGeneration || this.contextLost) {
+        hdAssembly.dispose();
+        return false;
+      }
+      this.renderer.initTexture(tex);
+      await yieldFrame();
+    }
+
+    // Wait briefly for a calm frame (not mid-shake, not mid-snow-wipe, not hidden) before atomic swap
+    for (let waitFrames = 0; waitFrames < 240; waitFrames++) {
+      if (gen !== this.loadGeneration || this.contextLost) {
+        hdAssembly.dispose();
+        return false;
+      }
+      if (!document.hidden && !shouldDeferSwap()) {
+        break;
+      }
+      await yieldFrame();
+    }
+
+    if (gen !== this.loadGeneration || this.contextLost) {
+      hdAssembly.dispose();
+      return false;
+    }
+
+    const liveState = getCurrentState();
+    this.syncAssemblyVisualState(hdAssembly, liveState);
+
+    const oldAssembly = this.assembly;
+    this.scene.add(hdAssembly.root);
+    if (oldAssembly) {
+      this.scene.remove(oldAssembly.root);
+    }
+    this.assembly = hdAssembly;
+    this.shadowNeedsInitialRender = true;
+    this.renderer.shadowMap.needsUpdate = true;
+    oldAssembly?.dispose();
+    return true;
+  }
+
+  /**
    * Silently pre-warms UnrealBloomPass shaders & offscreen FBOs once during the idle `ready`
    * gift-box state (after ribbons have finished moving) so neither loading nor first light-up hitches.
    */
@@ -608,16 +701,71 @@ export class ChristmasTree3DStage {
     };
   }
 
+  private syncAssemblyVisualState(a: GlbTreeAssembly, state: TreeSimulationState): void {
+    const t = state.elapsedTime;
+    const { garland, marquee, pavilion, star } = state.lights;
+    const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
+
+    // 1. Update shared GLSL shader uniforms (elastic 3D bend + smooth world-normal snow + texture bulbs)
+    a.uniforms.uSwayRad.value = swayRad;
+    a.uniforms.uSnowCover.value = this.displaySnowCover;
+    a.uniforms.uLightGarland.value = garland;
+    a.uniforms.uLightMarquee.value = marquee;
+    a.uniforms.uLightPavilion.value = pavilion;
+    a.uniforms.uLightStar.value = star;
+    a.uniforms.uTime.value = t;
+
+    const twinkleA = 0.88 + 0.12 * Math.sin(t * 3.1);
+    const twinkleB = 0.91 + 0.09 * Math.sin(t * 2.3 + 1.1);
+    const twinkleStar = 0.86 + 0.14 * Math.sin(t * 2.8);
+
+    // 2. Layer 1: Independent sculpted 3D HappyChristmas_3D lettering glow (crisp luminous ivory-gold!)
+    if (a.textFrontMaterial) {
+      a.textFrontMaterial.emissiveIntensity = (0.04 + marquee * 1.28) * twinkleB;
+    }
+    if (a.textSideMaterial) {
+      a.textSideMaterial.emissiveIntensity = (0.02 + marquee * 0.62) * twinkleB;
+    }
+
+    // 3. Layer 3: Distinct warm golden-amber jewel bulbs + cozy 3D point lights + crowning starbeams
+    a.snappedGarlandBulbsMat.emissiveIntensity = garland * 1.95 * twinkleA;
+    a.snappedMarqueeBulbsMat.emissiveIntensity = marquee * 2.15 * twinkleB;
+
+    a.archPointLight.intensity = pavilion * 2.35 * twinkleB;
+    const combinedWarmth = garland * 0.18 + marquee * 0.48 + pavilion * 0.34;
+    a.treeWarmFillLight.intensity = combinedWarmth * 2.15;
+    a.coreGlowLight.intensity = (garland * 0.55 + marquee * 0.45) * 1.95 * twinkleA;
+    a.groundBounceMat.opacity = state.lightCharge * 0.34 * twinkleB;
+    a.starPointLight.intensity = star * 2.8 * twinkleStar;
+
+    // Sync star halo rays + volumetric core to exact swaying star hub (skip when star light is off)
+    const starVisible = star > 0.002;
+    a.starHaloGroup.visible = starVisible;
+    if (starVisible) {
+      const sc = a.landmarks.starCenter;
+      const starH = Math.min(1, sc.y / Math.max(0.001, a.landmarks.treeHeight));
+      const starBendAngle = -swayRad * Math.pow(starH, 1.55) * 0.92;
+      const rx = sc.x - a.landmarks.treeAxisX;
+      const ry = sc.y;
+      a.starHaloGroup.position.set(
+        a.landmarks.treeAxisX + rx * Math.cos(starBendAngle) - ry * Math.sin(starBendAngle),
+        rx * Math.sin(starBendAngle) + ry * Math.cos(starBendAngle),
+        sc.z,
+      );
+      a.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
+      a.starHaloGroup.scale.setScalar(0.55 + star * 0.52 * twinkleStar);
+      const meshOpacity = star * 0.62 * twinkleStar;
+      a.starCoreMat.opacity = meshOpacity;
+      a.starRayMat.opacity = meshOpacity;
+      a.starSpriteMat.opacity = star * 0.78 * twinkleStar;
+    }
+  }
+
   public render(dt: number, state: TreeSimulationState, snowfallBoost = 0): void {
     if (this.contextLost) return;
-    const t = state.elapsedTime;
     const night = state.skyNightProgress;
-    const { garland, marquee, pavilion, star } = state.lights;
 
     if (this.assembly) {
-      const a = this.assembly;
-      const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
-
       // Smoothly damp shader snow cover so surface snow recedes fluidly alongside falling snow powder & clumps
       if (dt <= 0) {
         this.displaySnowCover = state.snowRemaining;
@@ -628,59 +776,7 @@ export class ChristmasTree3DStage {
         }
       }
 
-      // 1. Update shared GLSL shader uniforms (elastic 3D bend + smooth world-normal snow + texture bulbs)
-      a.uniforms.uSwayRad.value = swayRad;
-      a.uniforms.uSnowCover.value = this.displaySnowCover;
-      a.uniforms.uLightGarland.value = garland;
-      a.uniforms.uLightMarquee.value = marquee;
-      a.uniforms.uLightPavilion.value = pavilion;
-      a.uniforms.uLightStar.value = star;
-      a.uniforms.uTime.value = t;
-
-      const twinkleA = 0.88 + 0.12 * Math.sin(t * 3.1);
-      const twinkleB = 0.91 + 0.09 * Math.sin(t * 2.3 + 1.1);
-      const twinkleStar = 0.86 + 0.14 * Math.sin(t * 2.8);
-
-      // 2. Layer 1: Independent sculpted 3D HappyChristmas_3D lettering glow (crisp luminous ivory-gold!)
-      if (a.textFrontMaterial) {
-        a.textFrontMaterial.emissiveIntensity = (0.04 + marquee * 1.28) * twinkleB;
-      }
-      if (a.textSideMaterial) {
-        a.textSideMaterial.emissiveIntensity = (0.02 + marquee * 0.62) * twinkleB;
-      }
-
-      // 3. Layer 3: Distinct warm golden-amber jewel bulbs + cozy 3D point lights + crowning starbeams
-      a.snappedGarlandBulbsMat.emissiveIntensity = garland * 1.95 * twinkleA;
-      a.snappedMarqueeBulbsMat.emissiveIntensity = marquee * 2.15 * twinkleB;
-
-      a.archPointLight.intensity = pavilion * 2.35 * twinkleB;
-      const combinedWarmth = garland * 0.18 + marquee * 0.48 + pavilion * 0.34;
-      a.treeWarmFillLight.intensity = combinedWarmth * 2.15;
-      a.coreGlowLight.intensity = (garland * 0.55 + marquee * 0.45) * 1.95 * twinkleA;
-      a.groundBounceMat.opacity = state.lightCharge * 0.34 * twinkleB;
-      a.starPointLight.intensity = star * 2.8 * twinkleStar;
-
-      // Sync star halo rays + volumetric core to exact swaying star hub (skip when star light is off)
-      const starVisible = star > 0.002;
-      a.starHaloGroup.visible = starVisible;
-      if (starVisible) {
-        const sc = a.landmarks.starCenter;
-        const starH = Math.min(1, sc.y / Math.max(0.001, a.landmarks.treeHeight));
-        const starBendAngle = -swayRad * Math.pow(starH, 1.55) * 0.92;
-        const rx = sc.x - a.landmarks.treeAxisX;
-        const ry = sc.y;
-        a.starHaloGroup.position.set(
-          a.landmarks.treeAxisX + rx * Math.cos(starBendAngle) - ry * Math.sin(starBendAngle),
-          rx * Math.sin(starBendAngle) + ry * Math.cos(starBendAngle),
-          sc.z,
-        );
-        a.starHaloGroup.rotation.z = Math.sin(t * 0.75) * 0.14;
-        a.starHaloGroup.scale.setScalar(0.55 + star * 0.52 * twinkleStar);
-        const meshOpacity = star * 0.62 * twinkleStar;
-        a.starCoreMat.opacity = meshOpacity;
-        a.starRayMat.opacity = meshOpacity;
-        a.starSpriteMat.opacity = star * 0.78 * twinkleStar;
-      }
+      this.syncAssemblyVisualState(this.assembly, state);
 
       // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
       // while snapping immediately on initial load, reset (dt <= 0), or when sway settles

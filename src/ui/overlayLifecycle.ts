@@ -62,6 +62,41 @@ export function resolveAssetTier(inputs: AssetTierInputs): 'desktop' | 'mobile' 
   return 'desktop';
 }
 
+export interface LoadingPlanInputs extends AssetTierInputs {
+  readonly hasCachedDesktopHd: boolean;
+}
+
+export interface LoadingPlan {
+  readonly rendererLowTier: boolean;
+  readonly initialModelTier: 'desktop' | 'mobile';
+  readonly shouldUpgradeToDesktop: boolean;
+}
+
+/**
+ * Progressive loading plan:
+ * - Capable devices on cold visit start with the 5.38 MB fast tier so users enter quickly even on
+ *   slow links, then seamlessly upgrade to the 16.19 MB Set A HD tier in the background.
+ * - Return visits where the current HD model hashes are already cached skip straight to HD.
+ * - Low-memory / low-capability devices stay on the fast tier permanently to avoid OOM.
+ * - Explicit ?tier=desktop or ?tier=mobile always forces a single fixed tier.
+ */
+export function resolveLoadingPlan(inputs: LoadingPlanInputs): LoadingPlan {
+  if (inputs.tierOverride === 'mobile') {
+    return { rendererLowTier: true, initialModelTier: 'mobile', shouldUpgradeToDesktop: false };
+  }
+  if (inputs.tierOverride === 'desktop') {
+    return { rendererLowTier: false, initialModelTier: 'desktop', shouldUpgradeToDesktop: false };
+  }
+  const targetTier = resolveAssetTier(inputs);
+  if (targetTier === 'mobile') {
+    return { rendererLowTier: true, initialModelTier: 'mobile', shouldUpgradeToDesktop: false };
+  }
+  if (inputs.hasCachedDesktopHd) {
+    return { rendererLowTier: false, initialModelTier: 'desktop', shouldUpgradeToDesktop: false };
+  }
+  return { rendererLowTier: false, initialModelTier: 'mobile', shouldUpgradeToDesktop: true };
+}
+
 export interface ContextRestoreInputs {
   readonly stateBeforeLoss: LoadingOverlayState;
   readonly isModelReady: boolean;

@@ -783,17 +783,22 @@ export async function loadGlbChristmasTreeAssembly(
   const ktx2Loader = new KTX2Loader();
   ktx2Loader.setTranscoderPath('./basis/');
   ktx2Loader.detectSupport(renderer);
+  // Kick off basis_transcoder.js & .wasm download immediately in parallel with GLB fetches
+  const initKtx2 = (ktx2Loader as unknown as { init?: () => Promise<void> }).init;
+  if (typeof initKtx2 === 'function') {
+    void initKtx2.call(ktx2Loader).catch(() => {});
+  }
 
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.setKTX2Loader(ktx2Loader);
 
   const progressParts = [0, 0, 0];
-  const weights = [0.69, 0.06, 0.25] as const;
+  const weights = [0.69, 0.07, 0.24] as const;
   // Fallback byte estimates keep progress smooth when CDN compression omits Content-Length
   const fallbackBytes = assets.isMobile
-    ? ([3_900_000, 420_000, 1_300_000] as const)
-    : ([11_660_000, 1_020_000, 4_310_000] as const);
+    ? ([3_870_000, 400_000, 1_375_000] as const)
+    : ([11_660_000, 1_022_000, 4_305_000] as const);
 
   const reportCombinedProgress = (): void => {
     if (!onProgress) return;

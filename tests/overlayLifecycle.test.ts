@@ -4,6 +4,7 @@ import {
   parseInspectionUrlParams,
   resolveAssetTier,
   resolveContextRestoredOutcome,
+  resolveLoadingPlan,
 } from '../src/ui/overlayLifecycle';
 
 describe('URL inspection parameter validation', () => {
@@ -60,6 +61,92 @@ describe('Asset tier resolution (default desktop + low-capability safety fallbac
   });
 });
 
+describe('Progressive loading plan (fast 5.38MB first paint + silent Set A HD upgrade)', () => {
+  it('starts capable cold visits on fast tier with high-quality renderer and schedules HD upgrade', () => {
+    expect(
+      resolveLoadingPlan({
+        tierOverride: null,
+        deviceMemoryGb: 8,
+        lowCapabilityGpu: false,
+        hasCachedDesktopHd: false,
+      }),
+    ).toEqual({
+      rendererLowTier: false,
+      initialModelTier: 'mobile',
+      shouldUpgradeToDesktop: true,
+    });
+  });
+
+  it('jumps directly to HD tier on repeat visits when current HD model hashes are already cached', () => {
+    expect(
+      resolveLoadingPlan({
+        tierOverride: null,
+        deviceMemoryGb: 8,
+        lowCapabilityGpu: false,
+        hasCachedDesktopHd: true,
+      }),
+    ).toEqual({
+      rendererLowTier: false,
+      initialModelTier: 'desktop',
+      shouldUpgradeToDesktop: false,
+    });
+  });
+
+  it('keeps low-memory or low-capability devices on fast tier without background HD upgrade', () => {
+    expect(
+      resolveLoadingPlan({
+        tierOverride: null,
+        deviceMemoryGb: 3,
+        lowCapabilityGpu: false,
+        hasCachedDesktopHd: true,
+      }),
+    ).toEqual({
+      rendererLowTier: true,
+      initialModelTier: 'mobile',
+      shouldUpgradeToDesktop: false,
+    });
+    expect(
+      resolveLoadingPlan({
+        tierOverride: null,
+        deviceMemoryGb: 8,
+        lowCapabilityGpu: true,
+        hasCachedDesktopHd: true,
+      }),
+    ).toEqual({
+      rendererLowTier: true,
+      initialModelTier: 'mobile',
+      shouldUpgradeToDesktop: false,
+    });
+  });
+
+  it('honors explicit ?tier=desktop and ?tier=mobile overrides without extra switching', () => {
+    expect(
+      resolveLoadingPlan({
+        tierOverride: 'desktop',
+        deviceMemoryGb: 8,
+        lowCapabilityGpu: false,
+        hasCachedDesktopHd: false,
+      }),
+    ).toEqual({
+      rendererLowTier: false,
+      initialModelTier: 'desktop',
+      shouldUpgradeToDesktop: false,
+    });
+    expect(
+      resolveLoadingPlan({
+        tierOverride: 'mobile',
+        deviceMemoryGb: 16,
+        lowCapabilityGpu: false,
+        hasCachedDesktopHd: true,
+      }),
+    ).toEqual({
+      rendererLowTier: true,
+      initialModelTier: 'mobile',
+      shouldUpgradeToDesktop: false,
+    });
+  });
+});
+
 describe('WebGL context loss / restore overlay recovery state machine', () => {
   it('never deadlocks in loading when context is lost after a failed model load', () => {
     expect(
@@ -98,21 +185,21 @@ describe('WebGL context loss / restore overlay recovery state machine', () => {
 describe('Static deployment _headers security & cache guardrails', () => {
   const content = headersContent;
 
-  it('never applies immutable caching to unhashed /basis/* or /models/* paths', () => {
+  it('uses immutable caching only for hash-versioned /models/* and bounded revalidation for unhashed /basis/*', () => {
     const basisBlock = content.match(/\/basis\/\*[\s\S]*?(?=\n\/|$)/)?.[0] ?? '';
     const modelsBlock = content.match(/\/models\/\*[\s\S]*?(?=\n\/|$)/)?.[0] ?? '';
-    expect(basisBlock).toContain('must-revalidate');
+    expect(basisBlock).toContain('stale-while-revalidate');
     expect(basisBlock).not.toContain('immutable');
-    expect(modelsBlock).toContain('must-revalidate');
-    expect(modelsBlock).not.toContain('immutable');
+    expect(modelsBlock).toContain('max-age=31536000, immutable');
   });
 
-  it('includes baseline security headers compatible with KTX2Loader Blob workers & WASM', () => {
+  it('includes baseline security headers compatible with KTX2Loader Blob workers, WASM, and CF beacon', () => {
     expect(content).toContain('X-Content-Type-Options: nosniff');
     expect(content).toContain('Referrer-Policy:');
     expect(content).toContain('X-Frame-Options: DENY');
     expect(content).toContain("worker-src 'self' blob:");
     expect(content).toContain("'unsafe-eval'");
     expect(content).toContain("'wasm-unsafe-eval'");
+    expect(content).toContain('https://static.cloudflareinsights.com');
   });
 });

@@ -16,7 +16,7 @@ import {
 } from './ui/giftWrapProgress';
 import {
   parseInspectionUrlParams,
-  resolveAssetTier,
+  resolveLoadingPlan,
   resolveContextRestoredOutcome,
   type LoadingOverlayState,
 } from './ui/overlayLifecycle';
@@ -32,11 +32,40 @@ function requireElement<T extends HTMLElement>(id: string): T {
 
 const UNWRAP_DURATION_MS = 520;
 const CONTEXT_LOST_RECOVERY_TIMEOUT_MS = 8000;
+const HD_CACHE_STORAGE_KEY = 'christmas-tree:hd-cached-sig:v1';
+const HD_UPGRADE_DELAY_MS = 1400;
 
 function withModelHash(relModelPath: string): string {
   const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
   const hash = hashes[relModelPath];
   return hash ? `./models/${relModelPath}?v=${hash}` : `./models/${relModelPath}`;
+}
+
+function getDesktopHdSignature(): string {
+  const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
+  return [
+    hashes['happy-christmas.glb'] ?? '',
+    hashes['arch-bear.glb'] ?? '',
+    hashes['giant-bear.glb'] ?? '',
+  ].join(':');
+}
+
+function readCachedDesktopHdReady(expectedSig: string): boolean {
+  if (!expectedSig || expectedSig === '::') return false;
+  try {
+    return window.localStorage.getItem(HD_CACHE_STORAGE_KEY) === expectedSig;
+  } catch {
+    return false;
+  }
+}
+
+function markDesktopHdCached(sig: string): void {
+  if (!sig || sig === '::') return;
+  try {
+    window.localStorage.setItem(HD_CACHE_STORAGE_KEY, sig);
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
 }
 
 async function bootstrap(): Promise<void> {
@@ -59,13 +88,16 @@ async function bootstrap(): Promise<void> {
     typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory === 'number'
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
       : null;
-  let isMobileTier =
-    resolveAssetTier({
-      tierOverride: parsedParams.tierOverride,
-      deviceMemoryGb,
-      lowCapabilityGpu: false,
-    }) === 'mobile';
-  appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
+  const desktopHdSig = getDesktopHdSignature();
+  const hasCachedDesktopHd = readCachedDesktopHdReady(desktopHdSig);
+  let loadingPlan = resolveLoadingPlan({
+    tierOverride: parsedParams.tierOverride,
+    deviceMemoryGb,
+    lowCapabilityGpu: false,
+    hasCachedDesktopHd,
+  });
+  appShell.dataset.assetTier = loadingPlan.initialModelTier;
+  appShell.dataset.hdUpgraded = loadingPlan.initialModelTier === 'desktop' ? 'true' : 'false';
   appShell.dataset.entered = 'false';
 
   const { angleDeg, focusPreset, skipEntryOverlay } = parsedParams;
@@ -79,6 +111,8 @@ async function bootstrap(): Promise<void> {
   let unwrapRevealTimerId: number | null = null;
   let bloomPrewarmTimerId: number | null = null;
   let contextLostTimeoutId: number | null = null;
+  let hdUpgradeTimerId: number | null = null;
+  let hdUpgradeStarted = false;
   let unwrapLidStillOpaque = false;
   let rawDownloadProgress = 0;
   let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
@@ -188,7 +222,7 @@ async function bootstrap(): Promise<void> {
     stage = new ChristmasTree3DStage(
       webglStage,
       () => {},
-      isMobileTier,
+      loadingPlan.rendererLowTier,
       (lost) => {
         isContextLost = lost;
         if (lost) {
@@ -253,14 +287,15 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  // Re-evaluate asset tier after WebGL capability probe (auto-fallback to compact mobile models on low-capability GPUs)
-  isMobileTier =
-    resolveAssetTier({
-      tierOverride: parsedParams.tierOverride,
-      deviceMemoryGb,
-      lowCapabilityGpu: stage.isLowCapabilityGpu(),
-    }) === 'mobile';
-  appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
+  // Re-evaluate progressive plan after WebGL capability probe (low-capability GPUs stay on fast tier)
+  loadingPlan = resolveLoadingPlan({
+    tierOverride: parsedParams.tierOverride,
+    deviceMemoryGb,
+    lowCapabilityGpu: stage.isLowCapabilityGpu(),
+    hasCachedDesktopHd,
+  });
+  appShell.dataset.assetTier = loadingPlan.initialModelTier;
+  appShell.dataset.hdUpgraded = loadingPlan.initialModelTier === 'desktop' ? 'true' : 'false';
 
   // Optional URL params (?angle=32, ?focus=giant-bear | arch-bear) for deterministic inspection
   if (angleDeg !== null) {
@@ -270,8 +305,8 @@ async function bootstrap(): Promise<void> {
     stage.setCameraFocusPreset(focusPreset);
   }
 
+  // Defer 3.5 MB BGM download until initial 3D models finish loading so models get 100% of first-paint bandwidth
   const sound = new HolidaySoundEngine();
-  sound.preloadBgm();
 
   const syncMuteButton = (): void => {
     const active = sound.isAudioActive();
@@ -329,6 +364,7 @@ async function bootstrap(): Promise<void> {
         if (!isContextLost) {
           appShell.dataset.entered = 'true';
           hideLoadingOverlay();
+          scheduleBackgroundHdUpgrade();
         }
       },
       prefersReducedMotion ? 220 : UNWRAP_DURATION_MS,
@@ -654,11 +690,53 @@ async function bootstrap(): Promise<void> {
 
   startLoop();
 
-  const modelPrefix = isMobileTier ? 'mobile/' : '';
+  const buildTierAssets = (tier: 'desktop' | 'mobile') => {
+    const prefix = tier === 'mobile' ? 'mobile/' : '';
+    return {
+      treeUrl: withModelHash(`${prefix}happy-christmas.glb`),
+      archBearUrl: withModelHash(`${prefix}arch-bear.glb`),
+      giantBearUrl: withModelHash(`${prefix}giant-bear.glb`),
+      isMobile: tier === 'mobile',
+    };
+  };
+
+  const cancelHdUpgradeTimer = (): void => {
+    if (hdUpgradeTimerId !== null) {
+      window.clearTimeout(hdUpgradeTimerId);
+      hdUpgradeTimerId = null;
+    }
+  };
+
+  function scheduleBackgroundHdUpgrade(): void {
+    if (!loadingPlan.shouldUpgradeToDesktop || hdUpgradeStarted || !isModelReady) return;
+    hdUpgradeStarted = true;
+    cancelHdUpgradeTimer();
+    hdUpgradeTimerId = window.setTimeout(() => {
+      hdUpgradeTimerId = null;
+      void stage
+        .upgradeModelSeamlessly(
+          buildTierAssets('desktop'),
+          () => state,
+          () => snowWipeActive || state.shakeActivity > 0.15,
+        )
+        .then((upgraded) => {
+          if (upgraded) {
+            markDesktopHdCached(desktopHdSig);
+            appShell.dataset.assetTier = 'desktop';
+            appShell.dataset.hdUpgraded = 'true';
+            telemetryTick = 0;
+            syncDomHud(state);
+          }
+        });
+    }, HD_UPGRADE_DELAY_MS);
+  }
+
   const loadSceneModels = async (): Promise<void> => {
     const token = ++activeLoadToken;
     clearUnwrapTimer();
     clearContextLostTimer();
+    cancelHdUpgradeTimer();
+    hdUpgradeStarted = false;
     isModelReady = false;
     rawDownloadProgress = 0;
     giftWrapState = createInitialGiftWrapState();
@@ -667,20 +745,17 @@ async function bootstrap(): Promise<void> {
     showLoadingOverlay('loading');
 
     try {
-      await stage.loadModel(
-        {
-          treeUrl: withModelHash(`${modelPrefix}happy-christmas.glb`),
-          archBearUrl: withModelHash(`${modelPrefix}arch-bear.glb`),
-          giantBearUrl: withModelHash(`${modelPrefix}giant-bear.glb`),
-          isMobile: isMobileTier,
-        },
-        (fraction) => {
-          if (token !== activeLoadToken) return;
-          rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
-        },
-      );
+      await stage.loadModel(buildTierAssets(loadingPlan.initialModelTier), (fraction) => {
+        if (token !== activeLoadToken) return;
+        rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
+      });
       if (token !== activeLoadToken) return;
       isModelReady = true;
+      if (loadingPlan.initialModelTier === 'desktop') {
+        markDesktopHdCached(desktopHdSig);
+      }
+      // Start fetching 3.5 MB BGM only after initial 3D models are safely loaded
+      sound.preloadBgm();
       // Yield one frame after shader/bloom prewarm before painting the resting snow-covered scene
       // into the hidden canvas so two heavy GPU passes never stack into a single frame.
       await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
@@ -698,6 +773,7 @@ async function bootstrap(): Promise<void> {
         hasEntered = true;
         appShell.dataset.entered = 'true';
         hideLoadingOverlay();
+        scheduleBackgroundHdUpgrade();
       }
     } catch (err) {
       if (token !== activeLoadToken) return;
