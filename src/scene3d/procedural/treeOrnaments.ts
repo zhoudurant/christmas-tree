@@ -457,8 +457,45 @@ export function buildProceduralTreeOrnaments(
   mergeStaticOrnamentsByMaterial(staticGoldRoot, group, geometries, depthMaterial);
 
   // =========================================================================
-  // 4. GOLD BEAD SWAG CHAINS (UPPER CONE LATTICE + SCALLOPED LOWER BELT GARLANDS)
+  // 4. 3D SPATIAL OCCUPANCY COLLISION GUARD + GOLD BEAD SWAGS & TEARDROP PENDANTS
   // =========================================================================
+  interface OccupiedSphere {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly r: number;
+  }
+  const occupied: OccupiedSphere[] = [];
+
+  const overlapsOccupied = (x: number, y: number, z: number, r: number, margin = 0.02): boolean => {
+    for (let i = 0; i < occupied.length; i++) {
+      const o = occupied[i]!;
+      const minDist = r + o.r + margin;
+      const dx = x - o.x;
+      const dy = y - o.y;
+      const dz = z - o.z;
+      if (dx * dx + dy * dy + dz * dz < minDist * minDist) return true;
+    }
+    return false;
+  };
+
+  const reserveSphere = (x: number, y: number, z: number, r: number): void => {
+    occupied.push({ x, y, z, r });
+  };
+
+  const isInsideSignFront = (x: number, y: number, z: number): boolean =>
+    Math.abs(x - metrics.axisX) < 0.86 && y > 2.30 && y < 3.28 && z > metrics.axisZ + 0.35;
+
+  const isInArchitecturalBand = (y: number, halfH: number): boolean => {
+    // Lower pavilion crest clearance, dual marquee belt bands (2.24 & 3.40), diamond star belt (4.04), and finial cap
+    if (y - halfH < 1.80) return true;
+    if (y + halfH > 6.38) return true;
+    if (y + halfH > 2.13 && y - halfH < 2.36) return true;
+    if (y + halfH > 3.28 && y - halfH < 3.52) return true;
+    if (y + halfH > 3.55 && y - halfH < 4.54) return true;
+    return false;
+  };
+
   const beadGeo = new THREE.SphereGeometry(0.015, 7, 6);
   const dropGeo = new THREE.OctahedronGeometry(0.038, 1);
   dropGeo.scale(0.65, 1.8, 0.65);
@@ -467,76 +504,14 @@ export function buildProceduralTreeOrnaments(
   const beadMatrices: THREE.Matrix4[] = [];
   const dropMatrices: THREE.Matrix4[] = [];
 
-  const isInsideSignFront = (x: number, y: number, z: number): boolean =>
-    Math.abs(x - metrics.axisX) < 0.80 && y > 2.34 && y < 3.24 && z > metrics.axisZ + 0.42;
-
-  // Crisscrossing golden bead lattice on the upper cone (y = 4.62..6.44)
-  const swagStrands = 12;
-  for (let s = 0; s < swagStrands; s++) {
-    const startA = (s / swagStrands) * Math.PI * 2;
-    for (const dir of [-1, 1]) {
-      for (let k = 0; k <= 26; k++) {
-        const t = k / 26;
-        const y = THREE.MathUtils.lerp(4.62, 6.44, t);
-        const r = evalTreeConeRadius(metrics, y) + 0.11;
-        const a = startA + dir * t * 1.18;
-        dummy.position.set(metrics.axisX + Math.sin(a) * r, y, metrics.axisZ + Math.cos(a) * r);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(1.0 - t * 0.25);
-        dummy.updateMatrix();
-        beadMatrices.push(dummy.matrix.clone());
-      }
-    }
-  }
-
-  // Graceful scalloped gold bead swags draped beneath both marquee belts
-  for (const [beltY, arches, droop, beadScale] of [
-    [3.30, 10, 0.20, 1.05],
-    [2.14, 12, 0.24, 1.15],
-  ] as const) {
-    for (let s = 0; s < arches; s++) {
-      const a0 = (s / arches) * Math.PI * 2;
-      const a1 = ((s + 1) / arches) * Math.PI * 2;
-      for (let k = 1; k < 13; k++) {
-        const u = k / 13;
-        const a = THREE.MathUtils.lerp(a0, a1, u);
-        const y = beltY - Math.sin(u * Math.PI) * droop;
-        const r = evalTreeConeRadius(metrics, y) + 0.125;
-        const wx = metrics.axisX + Math.sin(a) * r;
-        const wz = metrics.axisZ + Math.cos(a) * r;
-        if (isInsideSignFront(wx, y, wz)) continue;
-        dummy.position.set(wx, y, wz);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(beadScale);
-        dummy.updateMatrix();
-        beadMatrices.push(dummy.matrix.clone());
-      }
-    }
-  }
-
-  // Silver teardrop ornaments hanging cleanly around y = 4.74 & y = 5.46
-  for (const [y, cnt] of [
-    [4.74, 14],
-    [5.46, 10],
-  ] as const) {
-    const r = evalTreeConeRadius(metrics, y) + 0.135;
-    for (let i = 0; i < cnt; i++) {
-      const a = (i / cnt) * Math.PI * 2 + 0.15;
-      dummy.position.set(metrics.axisX + Math.sin(a) * r, y, metrics.axisZ + Math.cos(a) * r);
-      dummy.rotation.set(0, a, 0);
-      dummy.scale.setScalar(1.0);
-      dummy.updateMatrix();
-      dropMatrices.push(dummy.matrix.clone());
-    }
-  }
-
   // =========================================================================
-  // 5. INSTANCED 3D GOLD RIBBON BOWS, BLOWN-GLASS BAUBLES, CAPS & SPIRAL BULBS
+  // 5. INSTANCED 3D GOLD RIBBON BOWS, TEARDROPS, BLOWN-GLASS BAUBLES & SPIRAL BULBS
+  //    (Placed strictly from largest visual hero -> smallest, with 3D sphere rejection!)
   // =========================================================================
   const bowGeo = buildGoldRibbonBowGeometry();
   const baubleGeo = new THREE.SphereGeometry(0.064, 14, 10);
   const capGeo = new THREE.CylinderGeometry(0.013, 0.017, 0.02, 8);
-  const bulbGeo = new THREE.SphereGeometry(0.028, 8, 6);
+  const bulbGeo = new THREE.SphereGeometry(0.026, 8, 6);
   geometries.push(bowGeo, baubleGeo, capGeo, bulbGeo);
 
   const bowMatrices: THREE.Matrix4[] = [];
@@ -545,15 +520,24 @@ export function buildProceduralTreeOrnaments(
   const capMatrices: THREE.Matrix4[] = [];
   const garlandMatrices: THREE.Matrix4[] = [];
 
-  // Place 3D sculpted gold satin bows on key tiers (mid-waist flanks, lower eaves, upper tiers)
+  // 5a. Place 3D sculpted gold satin bows first & reserve multi-sphere envelopes covering loops + tails
   const bowTiers: ReadonlyArray<{ readonly y: number; readonly count: number; readonly scale: number; readonly phase: number }> = [
-    { y: 2.00, count: 10, scale: 1.22, phase: 0.31 },
-    { y: 2.86, count: 10, scale: 1.15, phase: 0.0 },
-    { y: 4.72, count: 8, scale: 0.96, phase: 0.39 },
-    { y: 5.60, count: 6, scale: 0.80, phase: 0.15 },
+    { y: 1.98, count: 10, scale: 1.15, phase: 0.31 },
+    { y: 2.86, count: 10, scale: 1.10, phase: 0.0 },
+    { y: 4.82, count: 8, scale: 0.94, phase: 0.39 },
+    { y: 5.64, count: 6, scale: 0.78, phase: 0.15 },
   ];
+  const bowLocalColliders: ReadonlyArray<readonly [number, number, number, number]> = [
+    [0, 0, 0.015, 0.055], // knot
+    [-0.085, 0.012, 0.015, 0.072], // left loop
+    [0.085, 0.012, 0.015, 0.072], // right loop
+    [-0.052, -0.115, 0.012, 0.058], // left tail
+    [0.052, -0.115, 0.012, 0.058], // right tail
+  ];
+  const tmpVec = new THREE.Vector3();
+
   for (const tier of bowTiers) {
-    const r = evalTreeConeRadius(metrics, tier.y) + 0.145;
+    const r = evalTreeConeRadius(metrics, tier.y) + 0.142;
     for (let i = 0; i < tier.count; i++) {
       const a = tier.phase + (i / tier.count) * Math.PI * 2;
       const wx = metrics.axisX + Math.sin(a) * r;
@@ -565,6 +549,32 @@ export function buildProceduralTreeOrnaments(
       dummy.scale.setScalar(tier.scale);
       dummy.updateMatrix();
       bowMatrices.push(dummy.matrix.clone());
+
+      for (const [lx, ly, lz, lr] of bowLocalColliders) {
+        tmpVec.set(lx, ly, lz).applyMatrix4(dummy.matrix);
+        reserveSphere(tmpVec.x, tmpVec.y, tmpVec.z, lr * tier.scale);
+      }
+    }
+  }
+
+  // 5b. Silver teardrop ornaments (skipping any overlap with upper gold bows)
+  for (const [y, cnt] of [
+    [4.74, 14],
+    [5.46, 10],
+  ] as const) {
+    const r = evalTreeConeRadius(metrics, y) + 0.135;
+    for (let i = 0; i < cnt; i++) {
+      const a = (i / cnt) * Math.PI * 2 + 0.15;
+      const wx = metrics.axisX + Math.sin(a) * r;
+      const wz = metrics.axisZ + Math.cos(a) * r;
+      if (overlapsOccupied(wx, y, wz, 0.068, 0.02)) continue;
+      dummy.position.set(wx, y, wz);
+      dummy.rotation.set(0, a, 0);
+      dummy.scale.setScalar(1.0);
+      dummy.updateMatrix();
+      dropMatrices.push(dummy.matrix.clone());
+      reserveSphere(wx, y + 0.025, wz, 0.052);
+      reserveSphere(wx, y - 0.032, wz, 0.048);
     }
   }
 
@@ -575,66 +585,124 @@ export function buildProceduralTreeOrnaments(
     new THREE.Color('#f4ede0'), // frost pearl
   ];
 
-  // Dense jewels across whole tree + extra plush cluster around mid-belly & lower skirt
-  const pushBauble = (wx: number, y: number, wz: number, a: number, s: number, colIdx: number): void => {
-    dummy.position.set(wx, y, wz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(s);
-    dummy.updateMatrix();
-    baubleMatrices.push(dummy.matrix.clone());
-    baubleColors.push(baublePalette[colIdx % baublePalette.length] ?? baublePalette[0]!);
+  // 5c. Blown-glass baubles: strictly rejected/nudged against bows, teardrops, marquee belts, diamond frames & sibling baubles!
+  const tryPlaceBauble = (baseY: number, baseAngle: number, s: number, colIdx: number): void => {
+    const ballR = 0.064 * s;
+    if (isInArchitecturalBand(baseY, ballR + 0.028)) return;
 
-    dummy.position.set(wx, y + 0.064 * s * 0.94, wz);
-    dummy.rotation.set(0, a, 0);
-    dummy.scale.setScalar(s);
-    dummy.updateMatrix();
-    capMatrices.push(dummy.matrix.clone());
+    const r = evalTreeConeRadius(metrics, baseY) + 0.122;
+    const angleOffsets = [0, 0.09, -0.09, 0.18, -0.18];
+    for (const da of angleOffsets) {
+      const a = baseAngle + da;
+      const wx = metrics.axisX + Math.sin(a) * r;
+      const wz = metrics.axisZ + Math.cos(a) * r;
+      if (isInsideSignFront(wx, baseY, wz)) continue;
+      if (overlapsOccupied(wx, baseY, wz, ballR, 0.022)) continue;
+
+      dummy.position.set(wx, baseY, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      baubleMatrices.push(dummy.matrix.clone());
+      baubleColors.push(baublePalette[colIdx % baublePalette.length] ?? baublePalette[0]!);
+
+      dummy.position.set(wx, baseY + ballR * 0.94, wz);
+      dummy.rotation.set(0, a, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      capMatrices.push(dummy.matrix.clone());
+
+      reserveSphere(wx, baseY, wz, ballR + 0.008);
+      return;
+    }
   };
 
-  const baubleTotal = 190;
+  const baubleTotal = 220;
   for (let i = 0; i < baubleTotal; i++) {
     const t = i / (baubleTotal - 1);
-    const y = THREE.MathUtils.lerp(1.76, 6.28, Math.pow(t, 0.90));
-    if (y > 3.60 && y < 4.46) continue;
+    const y = THREE.MathUtils.lerp(1.86, 6.26, Math.pow(t, 0.90));
     const a = i * 2.39996 + (rng() - 0.5) * 0.16;
-    const r = evalTreeConeRadius(metrics, y) + 0.118;
-    const wx = metrics.axisX + Math.sin(a) * r;
-    const wz = metrics.axisZ + Math.cos(a) * r;
-    if (isInsideSignFront(wx, y, wz)) continue;
-
-    const s = (0.76 + (1 - t) * 0.54) * (0.86 + rng() * 0.28);
-    pushBauble(wx, y, wz, a, s, i);
+    const s = (0.74 + (1 - t) * 0.50) * (0.86 + rng() * 0.26);
+    tryPlaceBauble(y, a, s, i);
   }
 
-  // Extra dense jewel accents framing the mid-waist belt (y = 2.40..3.25) and lower eaves (y = 1.72..2.12)
-  for (let i = 0; i < 42; i++) {
-    const inMid = i < 24;
-    const y = inMid ? 2.40 + rng() * 0.84 : 1.72 + rng() * 0.38;
+  for (let i = 0; i < 64; i++) {
+    const inMid = i < 36;
+    const y = inMid ? 2.44 + rng() * 0.76 : 1.88 + rng() * 0.20;
     const a = i * 2.39996 + 0.72 + (rng() - 0.5) * 0.22;
-    const r = evalTreeConeRadius(metrics, y) + 0.128;
-    const wx = metrics.axisX + Math.sin(a) * r;
-    const wz = metrics.axisZ + Math.cos(a) * r;
-    if (isInsideSignFront(wx, y, wz)) continue;
-    const s = (inMid ? 1.05 : 1.14) * (0.85 + rng() * 0.3);
-    pushBauble(wx, y, wz, a, s, i * 3 + 1);
+    const s = (inMid ? 0.98 : 1.02) * (0.86 + rng() * 0.24);
+    tryPlaceBauble(y, a, s, i * 3 + 1);
   }
 
-  // Spiral warm micro-bulbs perched cleanly atop outer needle tips so full glow shines in night mode
-  const spiralBulbs = 240;
+  // 5d. Gold bead swag chains (placed behind ornaments and skipping any bead trapped inside a bow or bauble!)
+  const swagStrands = 12;
+  for (let s = 0; s < swagStrands; s++) {
+    const startA = (s / swagStrands) * Math.PI * 2;
+    for (const dir of [-1, 1]) {
+      for (let k = 0; k <= 26; k++) {
+        const t = k / 26;
+        const y = THREE.MathUtils.lerp(4.62, 6.38, t);
+        const r = evalTreeConeRadius(metrics, y) + 0.106;
+        const a = startA + dir * t * 1.18;
+        const wx = metrics.axisX + Math.sin(a) * r;
+        const wz = metrics.axisZ + Math.cos(a) * r;
+        if (overlapsOccupied(wx, y, wz, 0.015, 0.008)) continue;
+        dummy.position.set(wx, y, wz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1.0 - t * 0.25);
+        dummy.updateMatrix();
+        beadMatrices.push(dummy.matrix.clone());
+      }
+    }
+  }
+
+  for (const [beltY, arches, droop, beadScale] of [
+    [3.28, 10, 0.18, 1.02],
+    [2.13, 12, 0.20, 1.08],
+  ] as const) {
+    for (let s = 0; s < arches; s++) {
+      const a0 = (s / arches) * Math.PI * 2;
+      const a1 = ((s + 1) / arches) * Math.PI * 2;
+      for (let k = 1; k < 13; k++) {
+        const u = k / 13;
+        const a = THREE.MathUtils.lerp(a0, a1, u);
+        const y = beltY - Math.sin(u * Math.PI) * droop;
+        const r = evalTreeConeRadius(metrics, y) + 0.112;
+        const wx = metrics.axisX + Math.sin(a) * r;
+        const wz = metrics.axisZ + Math.cos(a) * r;
+        if (isInsideSignFront(wx, y, wz)) continue;
+        if (overlapsOccupied(wx, y, wz, 0.016 * beadScale, 0.012)) continue;
+        dummy.position.set(wx, y, wz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(beadScale);
+        dummy.updateMatrix();
+        beadMatrices.push(dummy.matrix.clone());
+      }
+    }
+  }
+
+  // 5e. Spiral warm micro-bulbs: strictly kept clear of every bow, bauble, teardrop, marquee belt & diamond medallion!
+  const spiralBulbs = 280;
   for (let i = 0; i < spiralBulbs; i++) {
     const t = i / (spiralBulbs - 1);
-    const y = THREE.MathUtils.lerp(1.76, 6.44, t);
-    const a = t * Math.PI * 19 + (rng() - 0.5) * 0.18;
-    const r = evalTreeConeRadius(metrics, y) + 0.135;
+    const y = THREE.MathUtils.lerp(1.86, 6.38, t);
+    const bScale = 0.74 + (1 - t) * 0.32;
+    const bulbR = 0.026 * bScale;
+    if (isInArchitecturalBand(y, bulbR + 0.02)) continue;
+
+    const a = t * Math.PI * 21 + (rng() - 0.5) * 0.16;
+    const r = evalTreeConeRadius(metrics, y) + 0.132;
     const wx = metrics.axisX + Math.sin(a) * r;
     const wz = metrics.axisZ + Math.cos(a) * r;
     if (isInsideSignFront(wx, y, wz)) continue;
+    if (overlapsOccupied(wx, y, wz, bulbR, 0.020)) continue;
 
     dummy.position.set(wx, y, wz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(0.76 + (1 - t) * 0.35);
+    dummy.scale.setScalar(bScale);
     dummy.updateMatrix();
     garlandMatrices.push(dummy.matrix.clone());
+    reserveSphere(wx, y, wz, bulbR);
   }
 
   const addInstanced = (

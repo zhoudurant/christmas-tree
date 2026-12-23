@@ -246,8 +246,8 @@ export function buildProceduralFoliageCanopy(
 
     for (let tier = 0; tier < tierCount; tier++) {
       const t = tier / Math.max(1, tierCount - 1);
-      // Start outer boughs cleanly above the 6 grand baroque plaques so foliage emerges naturally behind the crest
-      const y = THREE.MathUtils.lerp(metrics.baseY + 0.20, metrics.topY - 0.08, t);
+      // Start outer boughs cleanly above all 6 grand plaques & corner bear Santa-hat tips (y >= 1.76)
+      const y = THREE.MathUtils.lerp(metrics.baseY + 0.24, metrics.topY - 0.09, t);
       const r = evalTreeConeRadius(metrics, y) + radialOffset;
       const circumference = 2 * Math.PI * Math.max(0.14, r);
       const countInTier = Math.max(7, Math.round(circumference * densityPerMeter));
@@ -255,8 +255,8 @@ export function buildProceduralFoliageCanopy(
 
       for (let i = 0; i < countInTier; i++) {
         const angle = tierPhase + (i / countInTier) * Math.PI * 2 + (rng() - 0.5) * 0.14;
-        const yJitter = (rng() - 0.5) * 0.07;
-        const py = Math.max(metrics.baseY + 0.17, Math.min(metrics.topY - 0.04, y + yJitter));
+        const yJitter = (rng() - 0.5) * 0.065;
+        const py = Math.max(metrics.baseY + 0.21, Math.min(metrics.topY - 0.06, y + yJitter));
         const pr = evalTreeConeRadius(metrics, py) + radialOffset + (rng() - 0.5) * 0.045;
         const wx = metrics.axisX + Math.sin(angle) * pr;
         const wz = metrics.axisZ + Math.cos(angle) * pr;

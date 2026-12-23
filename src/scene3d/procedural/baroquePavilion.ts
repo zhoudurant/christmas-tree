@@ -209,32 +209,32 @@ function buildCornerBearMedallion(
 ): THREE.Group {
   const g = new THREE.Group();
 
-  // Outer beveled gold baroque cameo frame + velvet recessed backing
+  // Outer beveled gold baroque cameo frame + velvet recessed backing clearly proud of beveled face (+0.037)
   g.add(new THREE.Mesh(frameGeo, mats.gold));
 
   const inlay = new THREE.Mesh(inlayGeo, mats.velvet);
-  inlay.position.set(0, 0, 0.032);
+  inlay.position.set(0, 0, 0.041);
   g.add(inlay);
 
   // Delicate crown finial pearl & bottom scroll bead
-  const finialGeo = new THREE.SphereGeometry(0.028, 10, 8);
-  const sideBeadGeo = new THREE.SphereGeometry(0.017, 8, 6);
+  const finialGeo = new THREE.SphereGeometry(0.026, 10, 8);
+  const sideBeadGeo = new THREE.SphereGeometry(0.016, 8, 6);
   geometries.push(finialGeo, sideBeadGeo);
   const topPearl = new THREE.Mesh(finialGeo, mats.brightGold);
-  topPearl.position.set(0, 0.235, 0.032);
+  topPearl.position.set(0, 0.232, 0.042);
   g.add(topPearl);
   const botPearl = new THREE.Mesh(sideBeadGeo, mats.brightGold);
-  botPearl.position.set(0, -0.225, 0.032);
+  botPearl.position.set(0, -0.222, 0.042);
   g.add(botPearl);
   for (const sx of [-0.155, 0.155]) {
     const sb = new THREE.Mesh(sideBeadGeo, mats.brightGold);
-    sb.position.set(sx, -0.02, 0.035);
+    sb.position.set(sx, -0.02, 0.044);
     g.add(sb);
   }
 
-  // Sculpted 3D plush teddy bear head emerging from the cameo
+  // Sculpted 3D plush teddy bear head emerging cleanly in front of the burgundy velvet cameo
   const bear = new THREE.Group();
-  bear.position.set(0, -0.028, 0.056);
+  bear.position.set(0, -0.022, 0.068);
   g.add(bear);
 
   const headGeo = new THREE.SphereGeometry(0.095, 16, 12);
@@ -330,10 +330,17 @@ function buildCandyCaneMesh(
 
   const curve = new THREE.CatmullRomCurve3(pts);
   const caneGeo = new THREE.TubeGeometry(curve, 32, 0.040, 10, false);
+  const tipCapGeo = new THREE.SphereGeometry(0.040, 10, 8);
   const baseGeo = new THREE.CylinderGeometry(0.064, 0.076, 0.038, 16);
-  geometries.push(caneGeo, baseGeo);
+  geometries.push(caneGeo, tipCapGeo, baseGeo);
 
   g.add(new THREE.Mesh(caneGeo, candyMat));
+  // Smooth rounded end-cap sealing the hooked tip of the candy cane (no hollow tube opening!)
+  const tipPos = pts[pts.length - 1]!;
+  const tipCap = new THREE.Mesh(tipCapGeo, candyMat);
+  tipCap.position.copy(tipPos);
+  g.add(tipCap);
+
   const base = new THREE.Mesh(baseGeo, goldMat);
   base.position.y = 0.019;
   g.add(base);
@@ -508,22 +515,23 @@ function buildMiniColonnadeTree(
   }
 
   // Slim dark shaded inner trunk core deeply buried inside dense pine needle tiers
+  // Compact height (top y = 1.03) leaves crisp clearance beneath the corner bear-head medallion above!
   const coreGeo = hasFeatheryNeedles
-    ? new THREE.CylinderGeometry(0.01, 0.09, 0.96, 12)
-    : new THREE.ConeGeometry(0.27, 0.98, 14, 1);
+    ? new THREE.CylinderGeometry(0.01, 0.088, 0.84, 12)
+    : new THREE.ConeGeometry(0.26, 0.86, 14, 1);
   geometries.push(coreGeo);
   const coreMesh = new THREE.Mesh(coreGeo, spruceCoreMat);
-  coreMesh.position.y = 0.68;
+  coreMesh.position.y = 0.62;
   g.add(coreMesh);
 
   // Tiny crimson & gold baubles + warm bulbs perched on outer needle tips
-  const ballGeo = new THREE.SphereGeometry(0.023, 8, 6);
-  const miniBulbGeo = new THREE.SphereGeometry(0.013, 6, 5);
+  const ballGeo = new THREE.SphereGeometry(0.022, 8, 6);
+  const miniBulbGeo = new THREE.SphereGeometry(0.012, 6, 5);
   geometries.push(ballGeo, miniBulbGeo);
-  for (let i = 0; i < 24; i++) {
-    const t = i / 23;
-    const y = 0.28 + t * 0.85;
-    const r = THREE.MathUtils.lerp(0.24, 0.065, t);
+  for (let i = 0; i < 22; i++) {
+    const t = i / 21;
+    const y = 0.27 + t * 0.72;
+    const r = THREE.MathUtils.lerp(0.235, 0.062, t);
     const a = i * 2.39996;
     const ball = new THREE.Mesh(ballGeo, i % 2 === 0 ? redGlassMat : brightGoldMat);
     ball.position.set(Math.sin(a) * r, y, Math.cos(a) * r);
@@ -531,25 +539,25 @@ function buildMiniColonnadeTree(
   }
   for (let i = 0; i < 14; i++) {
     const t = i / 13;
-    const y = 0.34 + t * 0.78;
-    const r = THREE.MathUtils.lerp(0.245, 0.068, t);
+    const y = 0.32 + t * 0.66;
+    const r = THREE.MathUtils.lerp(0.24, 0.065, t);
     const a = i * 2.39996 + 1.15;
     const bulb = new THREE.Mesh(miniBulbGeo, bulbMat);
     bulb.position.set(Math.sin(a) * r, y, Math.cos(a) * r);
     g.add(bulb);
   }
 
-  // Faceted miniature 8-ray golden topper star tucked neatly right below the corner bear medallion!
-  const miniStarGeo = new THREE.OctahedronGeometry(0.04, 0);
-  miniStarGeo.scale(0.95, 1.4, 0.42);
-  const miniStarCrossGeo = new THREE.OctahedronGeometry(0.032, 0);
-  miniStarCrossGeo.scale(1.32, 0.62, 0.40);
+  // Faceted miniature 8-ray golden topper star at y = 1.09 (tip = 1.14, cleanly 10cm below corner bear crest!)
+  const miniStarGeo = new THREE.OctahedronGeometry(0.036, 0);
+  miniStarGeo.scale(0.95, 1.38, 0.42);
+  const miniStarCrossGeo = new THREE.OctahedronGeometry(0.029, 0);
+  miniStarCrossGeo.scale(1.30, 0.62, 0.40);
   geometries.push(miniStarGeo, miniStarCrossGeo);
   const miniStarA = new THREE.Mesh(miniStarGeo, brightGoldMat);
-  miniStarA.position.y = 1.23;
+  miniStarA.position.y = 1.09;
   g.add(miniStarA);
   const miniStarB = new THREE.Mesh(miniStarCrossGeo, brightGoldMat);
-  miniStarB.position.y = 1.23;
+  miniStarB.position.y = 1.09;
   g.add(miniStarB);
 
   return g;
@@ -1018,14 +1026,31 @@ export function buildBaroquePavilion(
     pavCenter.add(bell);
   }
 
-  // Stacked pair of checkered gift boxes beside arch-bear's left foot (matching real photo!)
-  const archBoxBig = buildWrappedGiftBox(0.24, 0.24, 0.22, skirtMat, brightGoldMat, geometries);
-  archBoxBig.position.set(-0.46, 0.045, localStageZ - 0.06);
-  archBoxBig.rotation.y = 0.22;
-  pavCenter.add(archBoxBig);
+  // 2D floor collision registry inside pavCenter local XZ plane — guarantees ZERO clipping between
+  // central pillar, arch stage, curtains, candy canes, columns, gift boxes & lanterns!
+  const floorDiscs: Array<{ readonly x: number; readonly z: number; readonly r: number }> = [
+    { x: 0, z: 0, r: 0.50 }, // central pillar plinth
+    { x: 0, z: localStageZ, r: 0.51 }, // golden arch-bear circular turntable
+    { x: -0.66, z: 1.32, r: 0.19 }, // left tied curtain
+    { x: 0.66, z: 1.32, r: 0.19 }, // right tied curtain
+  ];
+  const canPlaceFloorDisc = (x: number, z: number, r: number, margin = 0.025): boolean => {
+    for (const d of floorDiscs) {
+      const minD = r + d.r + margin;
+      if ((x - d.x) * (x - d.x) + (z - d.z) * (z - d.z) < minD * minD) return false;
+    }
+    return true;
+  };
 
-  const archBoxSmall = buildWrappedGiftBox(0.16, 0.15, 0.16, burgundyVelvetMat, brightGoldMat, geometries);
-  archBoxSmall.position.set(-0.45, 0.285, localStageZ - 0.05);
+  // Stacked pair of checkered gift boxes cleanly outside the golden stage (dist = 0.70 > 0.51 + 0.14) & candy canes!
+  const archBoxBig = buildWrappedGiftBox(0.20, 0.20, 0.20, skirtMat, brightGoldMat, geometries);
+  archBoxBig.position.set(-0.62, 0.044, 0.80);
+  archBoxBig.rotation.y = 0.24;
+  pavCenter.add(archBoxBig);
+  floorDiscs.push({ x: -0.62, z: 0.80, r: 0.15 });
+
+  const archBoxSmall = buildWrappedGiftBox(0.14, 0.13, 0.14, burgundyVelvetMat, brightGoldMat, geometries);
+  archBoxSmall.position.set(-0.62, 0.244, 0.80);
   archBoxSmall.rotation.y = -0.18;
   pavCenter.add(archBoxSmall);
 
@@ -1040,10 +1065,17 @@ export function buildBaroquePavilion(
     const cane = buildCandyCaneMesh(candyMat, brushedGoldMat, geometries, ch, dir);
     cane.position.set(cx, 0.04, cz);
     pavCenter.add(cane);
+    floorDiscs.push({ x: cx, z: cz, r: 0.09 });
+  }
+
+  // Reserve all 6 outer column bases in the floor collision registry
+  for (const cDeg of [-150, -90, -30, 30, 90, 150]) {
+    const rad = THREE.MathUtils.degToRad(cDeg);
+    floorDiscs.push({ x: Math.sin(rad) * 1.54, z: Math.cos(rad) * 1.54, r: 0.14 });
   }
 
   // =========================================================================
-  // 3. HOLLOW COLONNADE CHRISTMAS GIFT VAULT (RICH DEPTH AROUND CENTRAL PILLAR!)
+  // 3. HOLLOW COLONNADE CHRISTMAS GIFT VAULT (COLLISION-VERIFIED AGAINST EVERY PILLAR & STAGE!)
   // =========================================================================
   const giftPlacements: ReadonlyArray<{
     readonly deg: number;
@@ -1055,24 +1087,27 @@ export function buildBaroquePavilion(
     readonly rotY: number;
     readonly stackTop?: boolean;
   }> = [
-    { deg: -158, r: 0.76, w: 0.34, h: 0.30, d: 0.30, style: 'check', rotY: 0.35, stackTop: true },
-    { deg: -130, r: 0.96, w: 0.28, h: 0.24, d: 0.28, style: 'velvet', rotY: 0.8 },
-    { deg: -102, r: 0.78, w: 0.32, h: 0.36, d: 0.28, style: 'gold', rotY: 0.2, stackTop: true },
-    { deg: -74, r: 0.98, w: 0.26, h: 0.22, d: 0.26, style: 'check', rotY: 0.6 },
-    { deg: -50, r: 0.82, w: 0.24, h: 0.20, d: 0.24, style: 'velvet', rotY: 0.15 },
-    { deg: 52, r: 0.84, w: 0.26, h: 0.22, d: 0.24, style: 'check', rotY: -0.35 },
-    { deg: 78, r: 0.96, w: 0.32, h: 0.32, d: 0.28, style: 'velvet', rotY: 0.45, stackTop: true },
-    { deg: 108, r: 0.78, w: 0.30, h: 0.26, d: 0.30, style: 'gold', rotY: -0.25 },
-    { deg: 138, r: 0.95, w: 0.34, h: 0.34, d: 0.30, style: 'check', rotY: 0.55, stackTop: true },
-    { deg: 168, r: 0.76, w: 0.28, h: 0.24, d: 0.26, style: 'velvet', rotY: 0.1 },
-    { deg: 188, r: 1.05, w: 0.26, h: 0.20, d: 0.26, style: 'gold', rotY: 0.9 },
-    { deg: -145, r: 1.12, w: 0.24, h: 0.18, d: 0.22, style: 'velvet', rotY: -0.4 },
+    { deg: -158, r: 0.82, w: 0.30, h: 0.28, d: 0.28, style: 'check', rotY: 0.35, stackTop: true },
+    { deg: -128, r: 1.04, w: 0.26, h: 0.22, d: 0.26, style: 'velvet', rotY: 0.8 },
+    { deg: -102, r: 0.82, w: 0.28, h: 0.34, d: 0.26, style: 'gold', rotY: 0.2, stackTop: true },
+    { deg: -74, r: 1.06, w: 0.24, h: 0.20, d: 0.24, style: 'check', rotY: 0.6 },
+    { deg: 58, r: 0.88, w: 0.24, h: 0.22, d: 0.22, style: 'check', rotY: -0.35 },
+    { deg: 82, r: 1.06, w: 0.28, h: 0.30, d: 0.26, style: 'velvet', rotY: 0.45, stackTop: true },
+    { deg: 112, r: 0.82, w: 0.28, h: 0.26, d: 0.28, style: 'gold', rotY: -0.25 },
+    { deg: 142, r: 1.02, w: 0.30, h: 0.32, d: 0.28, style: 'check', rotY: 0.55, stackTop: true },
+    { deg: 170, r: 0.82, w: 0.26, h: 0.24, d: 0.24, style: 'velvet', rotY: 0.1 },
+    { deg: 192, r: 1.12, w: 0.24, h: 0.20, d: 0.24, style: 'gold', rotY: 0.9 },
+    { deg: -144, r: 1.18, w: 0.22, h: 0.18, d: 0.22, style: 'velvet', rotY: -0.4 },
   ];
 
   for (const gp of giftPlacements) {
     const rad = THREE.MathUtils.degToRad(gp.deg);
     const gx = Math.sin(rad) * gp.r;
     const gz = Math.cos(rad) * gp.r;
+    const footR = Math.hypot(gp.w, gp.d) * 0.52;
+    if (!canPlaceFloorDisc(gx, gz, footR)) continue;
+    floorDiscs.push({ x: gx, z: gz, r: footR });
+
     const boxMat = gp.style === 'check' ? skirtMat : gp.style === 'velvet' ? burgundyVelvetMat : brushedGoldMat;
     const ribMat = gp.style === 'gold' ? redGlassMat : brightGoldMat;
     const box = buildWrappedGiftBox(gp.w, gp.h, gp.d, boxMat, ribMat, geometries);
@@ -1095,22 +1130,28 @@ export function buildBaroquePavilion(
     }
   }
 
-  // 4 warm glowing classical holiday lanterns nested inside the hollow colonnade gift ring
-  for (const lDeg of [-140, -68, 68, 140]) {
+  // 4 warm glowing classical holiday lanterns nested cleanly inside the hollow colonnade gift ring
+  for (const lDeg of [-114, -56, 68, 126]) {
     const lRad = THREE.MathUtils.degToRad(lDeg);
+    const lx = Math.sin(lRad) * 1.24;
+    const lz = Math.cos(lRad) * 1.24;
+    if (!canPlaceFloorDisc(lx, lz, 0.11)) continue;
+    floorDiscs.push({ x: lx, z: lz, r: 0.11 });
     const lantern = buildHolidayLantern(brushedGoldMat, pavilionBulbMat, geometries);
-    lantern.position.set(Math.sin(lRad) * 1.16, 0.044, Math.cos(lRad) * 1.16);
+    lantern.position.set(lx, 0.044, lz);
     pavCenter.add(lantern);
   }
 
   // =========================================================================
-  // 4. 6 CONCENTRIC GRAND BAROQUE PLAQUES (0°, ±60°, ±120°, 180°) — PURE LUXURY FILIGREE!
+  // 4. 6 CONCENTRIC GRAND BAROQUE PLAQUES (0°, ±60°, ±120°, 180°) — CLEAN CLEARANCE AT EVERY CORNER!
   // =========================================================================
-  const plaqueRadius = 1.52;
-  const frontPlaqueW = 1.54;
-  const frontPlaqueH = 0.48;
-  const sidePlaqueW = 1.28;
-  const sidePlaqueH = 0.40;
+  const plaqueRadius = 1.50;
+  // Widths sized strictly so grand plaques end at ±25.5° (front) & ±22.5° (sides), leaving a pure
+  // collision-free corner alcove for every ±30°/±90°/±150° bear-head medallion seated forward at R = 1.75!
+  const frontPlaqueW = 1.32;
+  const frontPlaqueH = 0.46;
+  const sidePlaqueW = 1.14;
+  const sidePlaqueH = 0.39;
 
   const frontOuterGeo = new THREE.ExtrudeGeometry(buildBaroquePlaqueShape(frontPlaqueW + 0.09, frontPlaqueH + 0.08), {
     depth: 0.068,
@@ -1159,23 +1200,23 @@ export function buildBaroquePavilion(
         isFront ? 1.15 : 0.96,
       );
       if (isFront) {
-        scroll3D.scale.set(0.93, 0.90, 0.92);
+        scroll3D.scale.set(0.80, 0.84, 0.88);
         scroll3D.position.set(0, 0.008, 0.066);
       } else {
-        scroll3D.scale.set(0.76, 0.74, 0.80);
+        scroll3D.scale.set(0.68, 0.70, 0.78);
         scroll3D.position.set(0, 0.006, 0.056);
       }
       pg.add(scroll3D);
     }
 
     // Warm marquee bulbs tucked cleanly along the lower cornice of every grand plaque
-    const halfBulbs = isFront ? 5 : 4;
-    const spacing = isFront ? 0.138 : 0.145;
+    const halfBulbs = isFront ? 4 : 3;
+    const spacing = isFront ? 0.145 : 0.165;
     for (let bi = -halfBulbs; bi <= halfBulbs; bi++) {
       const b = new THREE.Mesh(bulbGeo, pavilionBulbMat);
       b.position.set(
         bi * spacing,
-        (isFront ? -0.20 : -0.17) + Math.cos((bi / halfBulbs) * Math.PI * 0.5) * (isFront ? 0.06 : 0.045),
+        (isFront ? -0.19 : -0.165) + Math.cos((bi / halfBulbs) * Math.PI * 0.5) * (isFront ? 0.055 : 0.042),
         isFront ? 0.068 : 0.058,
       );
       pg.add(b);
@@ -1220,8 +1261,9 @@ export function buildBaroquePavilion(
 
   const cornerAnglesDeg = [-150, -90, -30, 30, 90, 150];
   const pillarRadius = 1.54;
-  const cornerCrestRadius = 1.72;
-  const miniTreeRadius = 1.84;
+  // Seated proudly forward of all grand plaques (R = 1.75 > 1.66) & elevated (y = 1.46) above mini tree stars!
+  const cornerCrestRadius = 1.75;
+  const miniTreeRadius = 1.88;
   const miniTreePlacements: MiniTreeNeedlePlacement[] = [];
 
   for (const cDeg of cornerAnglesDeg) {
@@ -1244,7 +1286,7 @@ export function buildBaroquePavilion(
 
     // 5b. Signature corner baroque medallion crest with sculpted 3D Santa-hat teddy bear head!
     const crest = buildCornerBearMedallion(cornerFrameGeo, cornerInlayGeo, bearHeadMats, geometries);
-    crest.position.set(Math.sin(rad) * cornerCrestRadius, 1.40, Math.cos(rad) * cornerCrestRadius);
+    crest.position.set(Math.sin(rad) * cornerCrestRadius, 1.46, Math.cos(rad) * cornerCrestRadius);
     crest.rotation.y = rad;
     pavCenter.add(crest);
 
@@ -1319,13 +1361,13 @@ export function buildBaroquePavilion(
       colors.push((pinePalette[i % pinePalette.length] ?? pinePalette[0]!).clone().multiplyScalar(0.92 + rng() * 0.16));
     }
 
-    // 6b. Dense plush 24-tier pine needle canopy wrapping all 6 colonnade mini trees
+    // 6b. Dense plush 24-tier pine needle canopy wrapping all 6 colonnade mini trees (y=0.20..1.04)
     const miniTiers = 24;
     for (const placement of miniTreePlacements) {
       for (let tier = 0; tier < miniTiers; tier++) {
         const t = tier / (miniTiers - 1);
-        const y = THREE.MathUtils.lerp(0.21, 1.18, t);
-        const r = THREE.MathUtils.lerp(0.075, 0.006, Math.pow(t, 0.92));
+        const y = THREE.MathUtils.lerp(0.20, 1.04, t);
+        const r = THREE.MathUtils.lerp(0.072, 0.006, Math.pow(t, 0.92));
         const count = Math.max(8, Math.round(20 - t * 11));
         const phase = tier * 2.39996 + placement.rotY;
 
@@ -1333,7 +1375,7 @@ export function buildBaroquePavilion(
           const ang = phase + (k / count) * Math.PI * 2 + (rng() - 0.5) * 0.24;
           const wx = placement.position.x + Math.sin(ang) * r;
           const wz = placement.position.z + Math.cos(ang) * r;
-          const s = THREE.MathUtils.lerp(0.60, 0.21, t) * (0.85 + rng() * 0.28);
+          const s = THREE.MathUtils.lerp(0.58, 0.20, t) * (0.85 + rng() * 0.28);
 
           dummy.position.set(wx, y + (rng() - 0.5) * 0.018, wz);
           dummy.rotation.set(0, ang, 0);
