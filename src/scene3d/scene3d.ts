@@ -166,6 +166,7 @@ export class ChristmasTree3DStage {
   private loadGeneration = 0;
   private customCameraFocus: { readonly target: THREE.Vector3; readonly distance: number } | null =
     null;
+  private activeFocusPreset: 'giant-bear' | 'arch-bear' | 'tree-mid' | 'tree-star' | null = null;
   private parallaxX = 0;
   private parallaxY = 0;
   private readonly onOrbitUsed: () => void;
@@ -401,6 +402,9 @@ export class ChristmasTree3DStage {
     }
     this.assembly = loaded;
     this.scene.add(loaded.root);
+    if (this.activeFocusPreset) {
+      this.setCameraFocusPreset(this.activeFocusPreset);
+    }
     this.shadowNeedsInitialRender = true;
     this.renderer.shadowMap.needsUpdate = true;
 
@@ -690,20 +694,24 @@ export class ChristmasTree3DStage {
   }
 
   public setCameraFocusPreset(preset: 'giant-bear' | 'arch-bear' | 'tree-mid' | 'tree-star'): void {
+    this.activeFocusPreset = preset;
     this.cameraRig.orbitLockedForInspection = true;
     this.cameraRig.targetAzimuth = 0;
     this.cameraRig.currentAzimuth = 0;
     this.cameraRig.targetElevation = THREE.MathUtils.degToRad(3.5);
     this.cameraRig.currentElevation = THREE.MathUtils.degToRad(3.5);
+    const lm = this.assembly?.landmarks;
     if (preset === 'giant-bear') {
       this.customCameraFocus = {
-        target: new THREE.Vector3(1.68, 1.48, 1.02),
-        distance: 3.1,
+        target: lm ? lm.bearCenter.clone() : new THREE.Vector3(1.68, 1.48, 1.02),
+        distance: 3.3,
       };
     } else if (preset === 'arch-bear') {
       this.customCameraFocus = {
-        target: new THREE.Vector3(-0.79, 0.82, 1.45),
-        distance: 3.15,
+        target: lm
+          ? new THREE.Vector3(lm.archCenter.x, 0.92, lm.archCenter.z + 0.18)
+          : new THREE.Vector3(-0.79, 0.82, 1.45),
+        distance: 3.45,
       };
     } else if (preset === 'tree-mid') {
       this.customCameraFocus = {
@@ -961,6 +969,7 @@ export class ChristmasTree3DStage {
   }
 
   private resetViewToHome(): void {
+    this.activeFocusPreset = null;
     this.customCameraFocus = null;
     resetCameraRigToHome(this.cameraRig);
   }

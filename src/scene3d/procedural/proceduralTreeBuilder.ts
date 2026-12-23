@@ -425,23 +425,32 @@ export async function loadProceduralChristmasTreeAssembly(
   }
 
   // Populate snow launch points on star, pavilion roof, side wings & giant bear hat/box
+  const giantBearWorldPos = new THREE.Vector3(treeAxisX + 2.52, -0.015, 0.78);
+  const archStagePos = pavilion.archStagePosition;
+
   snowSurfaceSamples.get('star_cap')?.push(new THREE.Vector3(treeAxisX, 7.65, treeAxisZ));
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
     snowSurfaceSamples
       .get('side_wings')
-      ?.push(new THREE.Vector3(treeAxisX + Math.sin(a) * 1.72, 1.12, treeAxisZ + Math.cos(a) * 1.72));
+      ?.push(new THREE.Vector3(treeAxisX + Math.sin(a) * 1.72, 1.18, treeAxisZ + Math.cos(a) * 1.72));
   }
   for (let i = -4; i <= 4; i++) {
     snowSurfaceSamples
       .get('pavilion_roof')
-      ?.push(new THREE.Vector3(treeAxisX + 0.09 + i * 0.18, 1.82, 1.76));
+      ?.push(new THREE.Vector3(treeAxisX + i * 0.18, 1.74, treeAxisZ + 1.52));
   }
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
     snowSurfaceSamples
       .get('bear_hat_box')
-      ?.push(new THREE.Vector3(treeAxisX + 2.74 + Math.sin(a) * 0.45, 1.4 + (i % 4) * 0.25, 1.04 + Math.cos(a) * 0.45));
+      ?.push(
+        new THREE.Vector3(
+          giantBearWorldPos.x + Math.sin(a) * 0.50,
+          1.55 + (i % 4) * 0.28,
+          giantBearWorldPos.z + Math.cos(a) * 0.50,
+        ),
+      );
   }
 
   const proceduralBuildMs = Math.round(performance.now() - buildStartMs);
@@ -462,10 +471,10 @@ export async function loadProceduralChristmasTreeAssembly(
   materials.push(aoMat);
   const treeAoGeo = new THREE.CircleGeometry(2.55, 40);
   treeAoGeo.rotateX(-Math.PI / 2);
-  treeAoGeo.translate(treeAxisX, 0.007, treeAxisZ + 0.35);
-  const bearAoGeo = new THREE.CircleGeometry(1.18, 32);
+  treeAoGeo.translate(treeAxisX, 0.007, treeAxisZ + 0.15);
+  const bearAoGeo = new THREE.CircleGeometry(1.32, 32);
   bearAoGeo.rotateX(-Math.PI / 2);
-  bearAoGeo.translate(treeAxisX + 2.74, 0.007, 1.04);
+  bearAoGeo.translate(giantBearWorldPos.x, 0.007, giantBearWorldPos.z);
   const mergedAoGeo = mergeGeometries([normalizeForMerge(treeAoGeo), normalizeForMerge(bearAoGeo)], false);
   treeAoGeo.dispose();
   bearAoGeo.dispose();
@@ -559,16 +568,16 @@ export async function loadProceduralChristmasTreeAssembly(
     });
   };
 
-  mountBear(archGltf.scene, 0.78, new THREE.Vector3(treeAxisX + 0.09, 0.204, 1.40), 0, false, false);
-  mountBear(giantGltf.scene, 2.08, new THREE.Vector3(treeAxisX + 2.74, -0.015, 1.04), -0.22, true, true);
+  mountBear(archGltf.scene, 0.84, archStagePos, 0, false, false);
+  mountBear(giantGltf.scene, 2.34, giantBearWorldPos, -0.18, true, true);
 
   // =========================================================================
   // 5. STAR HALO & 4 WARM HOLIDAY POINT LIGHTS
   // =========================================================================
   const starCenter = new THREE.Vector3(treeAxisX, 7.42, treeAxisZ);
   const signCenter = new THREE.Vector3(treeAxisX, 2.81, treeAxisZ + 1.15);
-  const archCenter = new THREE.Vector3(treeAxisX + 0.09, 1.15, 1.40);
-  const bearCenter = new THREE.Vector3(bearZoneX + 0.95, 1.65, 0.45);
+  const archCenter = new THREE.Vector3(archStagePos.x, 0.92, archStagePos.z + 0.16);
+  const bearCenter = new THREE.Vector3(giantBearWorldPos.x, 1.48, giantBearWorldPos.z);
 
   const starHaloGroup = new THREE.Group();
   starHaloGroup.position.copy(starCenter);
@@ -624,8 +633,8 @@ export async function loadProceduralChristmasTreeAssembly(
   }
   root.add(starHaloGroup);
 
-  const archPointLight = new THREE.PointLight('#ffbd5e', 0, 5.4, 1.55);
-  archPointLight.position.set(archCenter.x, archCenter.y + 0.04, archCenter.z + 0.22);
+  const archPointLight = new THREE.PointLight('#ffbd5e', 0, 6.2, 1.45);
+  archPointLight.position.set(treeAxisX, 1.08, treeAxisZ + 0.92);
   root.add(archPointLight);
 
   const treeWarmFillLight = new THREE.PointLight('#ffc36b', 0, 10.5, 1.4);
