@@ -328,6 +328,8 @@ function createStarFlareTexture(): THREE.CanvasTexture {
 const NEBULA_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aTree;
   attribute vec3 aShapeA;
+  attribute vec3 aRealPos;
+  attribute vec3 aRealColor;
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aSeed;
@@ -336,18 +338,18 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelScale;
   uniform float uSizeK;
-  uniform float uGather;        // 0..1 pre-bloom collapse stream strength
+  uniform float uGather;        // 0..1 two-stage: 0..0.44 dissolve realistic scene into particles, 0.44..1.0 vortex gather to singularity
   uniform float uBloom;         // 0..1 supernova burst -> spiral settle into 26,000-particle tree
-  uniform float uInNebula;      // 0 = gathering/singularity mode, 1 = nebula bloom/active mode
+  uniform float uInNebula;      // 0 = dissolve/gather/singularity mode, 1 = nebula bloom/active mode
   uniform float uVisibility;    // 0..1 global fade envelope
-  uniform float uSpread;        // 0..1 future gesture control: 0=tree, 1=3-arm galaxy
+  uniform float uSpread;        // 0..1 gesture control: 0=tree, 1=3-arm galaxy
   uniform vec3 uSingularity;
 
   // Interactive pointer ripple
   uniform vec3 uPointer;
   uniform float uPointerOn;
 
-  // Future camera hand-gesture force-field uniforms (pre-wired for zero-rewrite integration)
+  // Camera hand-gesture force-field uniforms
   uniform vec3 uHandPos;
   uniform float uHandOn;
   uniform float uHandMode;      // 1.0 = repel, 2.0 = attract
@@ -372,10 +374,12 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
     float sizeBoost = 1.0;
 
     if (uInNebula < 0.5) {
-      // === ACT II-B: Gravitational accretion streams spiraling into central singularity ===
-      // Select ~18% of stardust smoothly as gathering progresses so it frames the collapsing realistic tree without clutter
-      float streamGate = smoothstep(0.0, 0.25, uGather) * step(aSeed, 0.14 + uGather * 0.28);
-      if (streamGate < 0.5) {
+      // === ACT II-B (TWO-STAGE): First dissolve realistic scene in-place into 26,000 luminous particles, then vortex-gather ALL particles into center singularity ===
+      float hFrac = clamp((aRealPos.y + 0.1) / 8.0, 0.0, 1.0);
+      // Matches glbShaders dissolve order: crown & organic noise patches awaken into floating stardust first
+      float wakeThresh = (1.0 - hFrac) * 0.24 + aSeed * 0.20;
+      float wake = smoothstep(wakeThresh, wakeThresh + 0.14, uGather);
+      if (wake <= 0.002) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
         vAlpha = 0.0;
@@ -383,25 +387,48 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
         return;
       }
 
-      // Continuous inward spiral cycle toward the glowing core
-      float cycle = fract(aSeed * 7.13 + uTime * (0.28 + uGather * 0.42));
-      float pull = pow(cycle, 1.35);
-      // At uGather == 1.0 (singularity_ready), tighten outer orbit into a compact hovering halo around the core
-      float orbitScale = mix(1.0, 0.34, smoothstep(0.72, 1.0, uGather));
-      vec3 rel = (aShapeA - uSingularity) * orbitScale;
-      float swirlAng = (1.0 - pull) * 2.2 + uTime * (0.55 + uGather * 1.15) + aSeed * 6.2831;
-      vec3 swirled = rotateYVec(rel * (1.0 - pull * 0.94), swirlAng);
-      p = uSingularity + swirled;
+      // Stage 1 (uGather 0 -> 0.44): Particles detach slightly from the dissolving realistic surfaces & shimmer in-place
+      float detachFloat = wake * (1.0 - smoothstep(0.46, 0.72, uGather));
+      vec3 drift = vec3(
+        sin(uTime * 1.4 + aSeed * 37.0) * 0.055,
+        0.04 + 0.09 * wake + cos(uTime * 1.1 + aSeed * 29.0) * 0.04,
+        cos(uTime * 1.3 + aSeed * 19.0) * 0.055
+      ) * detachFloat;
+      vec3 dissolvedPos = aRealPos + drift;
 
-      // Golden-champagne to cosmic-cyan plasma tint as particles approach singularity core
+      // Stage 2 (uGather 0.40 -> 1.0): All 26,000 dissolved particles spiral into the central singularity core
+      float radialDist = length(aRealPos - uSingularity);
+      float gatherDelay = aSeed * 0.14 + clamp(radialDist / 9.0, 0.0, 0.12);
+      float gLocal = clamp((uGather - 0.38 - gatherDelay * 0.65) / max(0.28, 0.62 - gatherDelay * 0.65), 0.0, 1.0);
+      float pullEase = gLocal * gLocal * (3.0 - 2.0 * gLocal);
+      float spiralPull = pow(pullEase, 1.18);
+
+      // Orbit smoothly around singularity while tightening inward; leave a delicate shimmering halo ring at g=1.0
+      vec3 rel = dissolvedPos - uSingularity;
+      float swirlAng = spiralPull * (3.4 + aSeed * 2.2) + gLocal * uTime * 0.55;
+      vec3 rotatedRel = rotateYVec(rel, swirlAng);
+      // 8% of particles form an elegant miniature orbital stardust halo around the core at singularity_ready
+      float isHaloRing = step(0.92, aSeed);
+      vec3 coreTarget = mix(
+        vec3(0.0),
+        rotateYVec(vec3(0.55 + fract(aSeed * 17.0) * 1.15, (fract(aSeed * 31.0) - 0.5) * 0.26, 0.0), uTime * (0.75 + aSeed * 0.6) + aSeed * 6.2831),
+        isHaloRing
+      );
+      p = uSingularity + mix(rotatedRel, coreTarget, spiralPull);
+
+      // Color shifts gracefully from authentic realistic scene colors (pine green, gold, crimson, plush bear brown, snow)
+      // into radiant golden-cyan stardust plasma as particles converge at the singularity
       vec3 hotGold = vec3(1.0, 0.84, 0.48);
-      vec3 starCyan = vec3(0.55, 0.86, 1.0);
-      vec3 streamCol = mix(starCyan, hotGold, smoothstep(0.15, 0.85, pull + aSeed * 0.25));
-      vColor = mix(aColor * 1.15, streamCol * 0.58, 0.65);
+      vec3 starCyan = vec3(0.56, 0.86, 1.0);
+      vec3 plasma = mix(hotGold, starCyan, smoothstep(0.55, 0.96, aSeed));
+      float wakeFlash = sin(wake * 3.14159) * 0.42;
+      vec3 awakenedCol = mix(aRealColor, hotGold * 0.78, wakeFlash);
+      vColor = mix(awakenedCol, plasma * 0.64, smoothstep(0.18, 0.92, spiralPull));
 
-      float edgeFade = sin(cycle * 3.14159);
-      modeAlpha = edgeFade * smoothstep(0.02, 0.35, uGather) * (0.65 + 0.45 * uGather);
-      sizeBoost = mix(1.05, 0.65, pull);
+      // Compress inner-core alpha gently at uGather==1.0 so the singularity stays luminous without whiteout
+      float coreAtten = mix(1.0, mix(0.22, 0.88, isHaloRing), smoothstep(0.84, 1.0, spiralPull));
+      modeAlpha = wake * coreAtten;
+      sizeBoost = mix(1.12, 0.72, spiralPull);
     } else {
       // === ACT III: Supernova explosion -> 3-arm galaxy -> spiral settle into 26,000-particle Christmas tree ===
       vec3 targetPos = mix(aTree, aShapeA, uSpread);
@@ -569,6 +596,8 @@ export class NebulaChristmasTree3D {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(data.aTree.slice(), 3));
     this.geometry.setAttribute('aTree', new THREE.BufferAttribute(data.aTree, 3));
     this.geometry.setAttribute('aShapeA', new THREE.BufferAttribute(data.aShapeA, 3));
+    this.geometry.setAttribute('aRealPos', new THREE.BufferAttribute(data.aTree.slice(), 3));
+    this.geometry.setAttribute('aRealColor', new THREE.BufferAttribute(data.aColor.slice(), 3));
     this.geometry.setAttribute('aColor', new THREE.BufferAttribute(data.aColor, 3));
     this.geometry.setAttribute('aSize', new THREE.BufferAttribute(data.aSize, 1));
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(data.aSeed, 1));
@@ -713,6 +742,159 @@ export class NebulaChristmasTree3D {
     this.group.add(this.singularityGroup);
   }
 
+  /**
+   * Samples 26,000 exact 3D world-space surface points & matching holiday colors from the active
+   * realistic Christmas tree assembly (tree, baroque pavilion, both bears, and snow plinth) so
+   * gathering first dissolves the real scene in-place into particles before vortex-converging.
+   */
+  public captureRealisticScene(assemblyRoot: THREE.Object3D): void {
+    assemblyRoot.updateWorldMatrix(true, true);
+
+    interface MeshBucket {
+      readonly mesh: THREE.Mesh;
+      readonly isInstanced: boolean;
+      readonly instCount: number;
+      readonly vertCount: number;
+      readonly weight: number;
+      readonly baseColor: THREE.Color;
+      readonly hasTexture: boolean;
+    }
+
+    const buckets: MeshBucket[] = [];
+    let totalWeight = 0;
+
+    assemblyRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (!obj.visible) return;
+      const geo = obj.geometry;
+      const posAttr = geo?.attributes?.position;
+      if (!posAttr || posAttr.count === 0) return;
+
+      const matField = obj.material;
+      const mat = Array.isArray(matField) ? matField[0] : matField;
+      // Skip faint transparent ground bounce / contact AO decals so particles focus on solid 3D forms
+      if (mat && mat.transparent && mat.opacity < 0.55) return;
+
+      const isInstanced = obj instanceof THREE.InstancedMesh;
+      const instCount = isInstanced ? obj.count : 1;
+      if (instCount <= 0) return;
+
+      const baseColor = new THREE.Color(0xd8c49a);
+      let hasTexture = false;
+      if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+        hasTexture = Boolean(mat.map);
+        baseColor.copy(mat.color);
+        if (mat.emissiveIntensity > 0.3) {
+          baseColor.lerp(mat.emissive, 0.65);
+        }
+      } else if (mat instanceof THREE.MeshBasicMaterial) {
+        baseColor.copy(mat.color);
+      }
+
+      // Square-root weighting gives rich coverage across foliage, ornaments, bears, pavilion & plinth
+      const effectiveVerts = posAttr.count * instCount;
+      const weight = Math.max(20, Math.sqrt(effectiveVerts));
+      totalWeight += weight;
+      buckets.push({
+        mesh: obj,
+        isInstanced,
+        instCount,
+        vertCount: posAttr.count,
+        weight,
+        baseColor,
+        hasTexture,
+      });
+    });
+
+    if (buckets.length === 0 || totalWeight <= 0) return;
+
+    const realPosAttr = this.geometry.attributes.aRealPos as THREE.BufferAttribute;
+    const realColAttr = this.geometry.attributes.aRealColor as THREE.BufferAttribute;
+    const outPos = realPosAttr.array as Float32Array;
+    const outCol = realColAttr.array as Float32Array;
+    const rng = createDeterministicRng(20261224);
+
+    const tmpPos = new THREE.Vector3();
+    const tmpInstMat = new THREE.Matrix4();
+    const tmpCol = new THREE.Color();
+    const pineColA = new THREE.Color(0x1e6e4a);
+    const pineColB = new THREE.Color(0x36c286);
+    const goldCol = new THREE.Color(0xffd272);
+    const crimsonCol = new THREE.Color(0xe64b5c);
+    const bearCol = new THREE.Color(0xd99b62);
+    const snowCol = new THREE.Color(0xcce6ff);
+
+    let cursor = 0;
+    for (let bIdx = 0; bIdx < buckets.length && cursor < this.particleCount; bIdx++) {
+      const b = buckets[bIdx]!;
+      const quota =
+        bIdx === buckets.length - 1
+          ? this.particleCount - cursor
+          : Math.min(
+              this.particleCount - cursor,
+              Math.max(12, Math.round((b.weight / totalWeight) * this.particleCount)),
+            );
+
+      const posAttr = b.mesh.geometry.attributes.position!;
+      const worldMat = b.mesh.matrixWorld;
+      const instMesh = b.isInstanced ? (b.mesh as THREE.InstancedMesh) : null;
+
+      for (let k = 0; k < quota && cursor < this.particleCount; k++) {
+        const vIdx = Math.floor(rng() * b.vertCount);
+        tmpPos.fromBufferAttribute(posAttr, vIdx);
+
+        if (instMesh) {
+          const iIdx = Math.floor(rng() * b.instCount);
+          instMesh.getMatrixAt(iIdx, tmpInstMat);
+          tmpPos.applyMatrix4(tmpInstMat);
+          tmpPos.applyMatrix4(worldMat);
+          if (instMesh.instanceColor) {
+            instMesh.getColorAt(iIdx, tmpCol);
+            tmpCol.multiply(b.baseColor);
+          } else {
+            tmpCol.copy(b.baseColor);
+          }
+        } else {
+          tmpPos.applyMatrix4(worldMat);
+          tmpCol.copy(b.baseColor);
+        }
+
+        // Enrich textured white-tinted meshes (GLB body, plush bears, snowfield) with realistic scene hues
+        const luma = tmpCol.r * 0.299 + tmpCol.g * 0.587 + tmpCol.b * 0.114;
+        if (b.hasTexture && luma > 0.72) {
+          if (tmpPos.y > 6.6) {
+            tmpCol.copy(goldCol);
+          } else if (tmpPos.y < 0.32) {
+            tmpCol.copy(snowCol);
+          } else if (tmpPos.x > 0.75 && tmpPos.y < 2.8) {
+            tmpCol.copy(bearCol);
+          } else if (tmpPos.y < 1.95 && tmpPos.z > 0.2) {
+            tmpCol.copy(rng() < 0.5 ? bearCol : crimsonCol);
+          } else {
+            const roll = rng();
+            if (roll < 0.64) tmpCol.copy(pineColA).lerp(pineColB, rng());
+            else if (roll < 0.86) tmpCol.copy(goldCol);
+            else tmpCol.copy(crimsonCol);
+          }
+        }
+
+        // Calibrate linear brightness for additive points so the dissolved tree glows richly without whiteout
+        const bright = tmpPos.y < 0.35 ? 0.34 : 0.44 + rng() * 0.22;
+        const p3 = cursor * 3;
+        outPos[p3] = tmpPos.x;
+        outPos[p3 + 1] = tmpPos.y;
+        outPos[p3 + 2] = tmpPos.z;
+        outCol[p3] = tmpCol.r * bright;
+        outCol[p3 + 1] = tmpCol.g * bright;
+        outCol[p3 + 2] = tmpCol.b * bright;
+        cursor++;
+      }
+    }
+
+    realPosAttr.needsUpdate = true;
+    realColAttr.needsUpdate = true;
+  }
+
   public setPointerWorld(pos: THREE.Vector3 | null, active: boolean): void {
     if (pos && active) {
       // Transform world hit into rotating Points local space so ripple tracks exact particles under cursor
@@ -815,10 +997,10 @@ export class NebulaChristmasTree3D {
       this.points.rotation.y = 0;
     }
 
-    // 1. Central singularity core orb & tilted accretion rings (builds during gathering, flashes out on bloom)
+    // 1. Central singularity core orb & tilted accretion rings (builds during stage-2 convergence 0.46 -> 1.0, flashes out on bloom)
     const coreBuild = inNebula
       ? Math.max(0, 1 - THREE.MathUtils.smoothstep(bloomProgress, 0.02, 0.34))
-      : THREE.MathUtils.smoothstep(gatherProgress, 0.06, 1.0);
+      : THREE.MathUtils.smoothstep(gatherProgress, 0.46, 1.0);
     const showSingularity = coreBuild > 0.005;
     this.singularityGroup.visible = showSingularity;
     if (showSingularity) {

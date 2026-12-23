@@ -134,6 +134,22 @@ async function bootstrap(): Promise<void> {
   let unwrapRevealTimerId: number | null = null;
   let bloomPrewarmTimerId: number | null = null;
   let contextLostTimeoutId: number | null = null;
+  let gesturePreloadTimerId: number | null = null;
+  let gesturePreloadStarted = false;
+  function scheduleGestureModelPreload(): void {
+    if (gesturePreloadStarted || !isModelReady) return;
+    gesturePreloadStarted = true;
+    if (gesturePreloadTimerId !== null) {
+      window.clearTimeout(gesturePreloadTimerId);
+    }
+    // Defer slightly so unwrap animation & BGM fetch stay silky, then silently preload MediaPipe model in background
+    gesturePreloadTimerId = window.setTimeout(() => {
+      gesturePreloadTimerId = null;
+      if (isContextLost) return;
+      gestureService.preloadModel(loadingPlan.rendererLowTier);
+    }, 1800);
+  }
+
   let hdUpgradeTimerId: number | null = null;
   let hdUpgradeStarted = false;
   let unwrapLidStillOpaque = false;
@@ -203,7 +219,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (isReady) {
-      loadingOverlay.setAttribute('aria-label', '圣诞礼物打包完成，点击领取圣诞礼物');
+      loadingOverlay.setAttribute('aria-label', '圣诞礼物打包完成，点击打开圣诞礼物');
     } else if (nextState === 'unwrapping') {
       loadingOverlay.setAttribute('aria-label', '正在拆开圣诞礼物');
     } else if (isError) {
@@ -388,6 +404,7 @@ async function bootstrap(): Promise<void> {
           appShell.dataset.entered = 'true';
           hideLoadingOverlay();
           scheduleBackgroundHdUpgrade();
+          scheduleGestureModelPreload();
         }
       },
       prefersReducedMotion ? 220 : UNWRAP_DURATION_MS,
@@ -1064,6 +1081,7 @@ async function bootstrap(): Promise<void> {
         appShell.dataset.entered = 'true';
         hideLoadingOverlay();
         scheduleBackgroundHdUpgrade();
+        scheduleGestureModelPreload();
       }
     } catch (err) {
       if (token !== activeLoadToken) return;

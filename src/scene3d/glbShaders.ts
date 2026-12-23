@@ -8,6 +8,7 @@ export interface GlbEffectUniforms {
   readonly uLightPavilion: { value: number };
   readonly uLightStar: { value: number };
   readonly uTime: { value: number };
+  readonly uDissolve: { value: number };
   readonly uTreeAxis: { value: THREE.Vector2 };
   readonly uTreeHeight: { value: number };
   readonly uBearZoneX: { value: number };
@@ -27,6 +28,7 @@ export function createGlbEffectUniforms(
     uLightPavilion: { value: 0 },
     uLightStar: { value: 0 },
     uTime: { value: 0 },
+    uDissolve: { value: 0 },
     uTreeAxis: { value: new THREE.Vector2(treeAxisX, treeAxisZ) },
     uTreeHeight: { value: treeHeight },
     uBearZoneX: { value: bearZoneX },
@@ -97,6 +99,7 @@ uniform float uLightMarquee;
 uniform float uLightPavilion;
 uniform float uLightStar;
 uniform float uTime;
+uniform float uDissolve;
 uniform vec2 uTreeAxis;
 uniform float uTreeHeight;
 uniform float uBearZoneX;
@@ -252,11 +255,25 @@ export function patchGlbMaterialWithHolidayEffects(
         `,
       );
 
-    // 2. Fragment shader: volumetric world-normal snow + commercial-grade PBR material zones + texture-guided tree bulbs
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <common>',
-      `#include <common>\n${FRAGMENT_NOISE_HELPERS}`,
-    );
+    // 2. Fragment shader: volumetric world-normal snow + commercial-grade PBR material zones + texture-guided tree bulbs + stardust dissolve
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FRAGMENT_NOISE_HELPERS}`)
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        if (uDissolve > 0.002) {
+          float dNoise = fbmSnow(vCustomWorldPos * 2.15 + vec3(0.0, uTime * 0.12, 0.0));
+          float hFracD = clamp(vCustomWorldPos.y / max(uTreeHeight, 0.001), 0.0, 1.0);
+          // Dissolve organically from outer tips & crown downward into glowing stardust
+          float dissolveField = dNoise * 0.62 + (1.0 - hFracD) * 0.38;
+          float cut = uDissolve * 1.18;
+          if (dissolveField < cut) discard;
+          float rim = 1.0 - smoothstep(cut, cut + 0.14, dissolveField);
+          gl_FragColor.rgb += vec3(1.45, 1.15, 0.58) * rim * (0.65 + 0.65 * uDissolve);
+        }
+        #include <dithering_fragment>
+        `,
+      );
 
     const pbrZoneInit =
       role === 'tree-body'

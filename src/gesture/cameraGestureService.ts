@@ -48,6 +48,7 @@ export class CameraGestureService {
   private readonly controller = new GestureController();
 
   private landmarker: HandLandmarkerLike | null = null;
+  private modelInitPromise: Promise<HandLandmarkerLike> | null = null;
   private stream: MediaStream | null = null;
   private status: CameraGestureStatus = 'idle';
   private rafId: number | null = null;
@@ -74,6 +75,62 @@ export class CameraGestureService {
 
   public isRunning(): boolean {
     return this.status === 'running';
+  }
+
+  /**
+   * Silently preloads the self-hosted MediaPipe WASM & HandLandmarker model in the background
+   * after the user clicks "打开圣诞礼物" (never prompts for camera permission until user clicks the hand button).
+   */
+  public preloadModel(cacheOnly = false): void {
+    if (this.landmarker || this.modelInitPromise) return;
+    if (cacheOnly) {
+      if (typeof fetch === 'function') {
+        void fetch(MEDIAPIPE_MODEL_URL).catch(() => {});
+        void fetch(`${MEDIAPIPE_WASM_BASE}/vision_wasm_internal.wasm`).catch(() => {});
+        void fetch(`${MEDIAPIPE_WASM_BASE}/vision_wasm_internal.js`).catch(() => {});
+      }
+      return;
+    }
+    void this.ensureLandmarkerLoaded().catch(() => {
+      // Silent background preload failure does not disturb the user; explicit start() will retry cleanly
+    });
+  }
+
+  private ensureLandmarkerLoaded(): Promise<HandLandmarkerLike> {
+    if (this.landmarker) return Promise.resolve(this.landmarker);
+    if (this.modelInitPromise) return this.modelInitPromise;
+
+    const pending = (async (): Promise<HandLandmarkerLike> => {
+      const vision = await import('@mediapipe/tasks-vision');
+      const fileset = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE);
+      const makeOpts = (delegate: 'GPU' | 'CPU') => ({
+        baseOptions: {
+          modelAssetPath: MEDIAPIPE_MODEL_URL,
+          delegate,
+        },
+        runningMode: 'VIDEO' as const,
+        numHands: 1,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.4,
+      });
+      let created: HandLandmarkerLike;
+      try {
+        created = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('GPU'));
+      } catch {
+        created = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('CPU'));
+      }
+      this.landmarker = created;
+      return created;
+    })();
+
+    this.modelInitPromise = pending.catch((err) => {
+      if (this.modelInitPromise === pending) {
+        this.modelInitPromise = null;
+      }
+      throw err;
+    });
+    return this.modelInitPromise;
   }
 
   public async toggle(): Promise<void> {
@@ -144,30 +201,13 @@ export class CameraGestureService {
       return false;
     }
 
-    this.setStatus('loading', '正在加载本地手势模型…');
-    this.badgeEl.textContent = '加载模型中…';
+    if (!this.landmarker) {
+      this.setStatus('loading', '正在加载本地手势模型…');
+      this.badgeEl.textContent = '加载模型中…';
+    }
 
     try {
-      if (!this.landmarker) {
-        const vision = await import('@mediapipe/tasks-vision');
-        const fileset = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE);
-        const makeOpts = (delegate: 'GPU' | 'CPU') => ({
-          baseOptions: {
-            modelAssetPath: MEDIAPIPE_MODEL_URL,
-            delegate,
-          },
-          runningMode: 'VIDEO' as const,
-          numHands: 1,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.4,
-        });
-        try {
-          this.landmarker = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('GPU'));
-        } catch {
-          this.landmarker = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('CPU'));
-        }
-      }
+      await this.ensureLandmarkerLoaded();
     } catch (err) {
       if (token !== this.startToken) return false;
       this.stopStreamOnly();
@@ -230,6 +270,7 @@ export class CameraGestureService {
       // Ignore cleanup errors
     }
     this.landmarker = null;
+    this.modelInitPromise = null;
   }
 
   private stopStreamOnly(): void {

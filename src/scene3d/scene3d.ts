@@ -114,6 +114,56 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+const BACKDROP_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uReady;
+  uniform float uNight;
+  uniform float uLight;
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  void main() {
+    if (uReady < 0.5 || uOpacity <= 0.004) discard;
+
+    // Flip X when viewing the inside (BackSide) of the panoramic cylinder so the museum matches the original orientation
+    vec2 uv = vec2(1.0 - vUv.x, vUv.y);
+    vec4 tex = texture2D(uMap, uv);
+    vec3 col = tex.rgb;
+
+    // Preserve and warmly lift the cozy amber-lit arched doors & windows of Shanxia Art Museum as night falls
+    float warmMask =
+      smoothstep(0.06, 0.22, col.r - col.b) *
+      smoothstep(0.14, 0.42, col.r) *
+      (1.0 - smoothstep(0.46, 0.62, uv.y));
+
+    // Gently lower background luminance behind the foreground 3D tree so the tree & bears remain the hero focus
+    float bgDim = mix(0.68, 0.46, uNight);
+    vec3 nightTint = mix(vec3(0.86, 0.92, 1.06), vec3(0.72, 0.82, 1.04), uNight);
+    vec3 litCol = col * bgDim * nightTint;
+
+    // Warm golden museum window glow swells in harmony with the illuminated Christmas tree
+    vec3 windowBoost = col * vec3(1.42, 1.18, 0.82) * (0.45 + 0.62 * uLight);
+    litCol = mix(litCol, litCol + windowBoost, warmMask * 0.85);
+
+    // Seamless radial/vertical feathering: top melts invisibly into the live 3D starry night sky dome
+    float topFade = 1.0 - smoothstep(0.64, 0.95, uv.y);
+    float bottomFade = smoothstep(0.0, 0.08, uv.y);
+    float sideFade = smoothstep(0.0, 0.11, uv.x) * (1.0 - smoothstep(0.89, 1.0, uv.x));
+    float alpha = topFade * bottomFade * sideFade * uOpacity;
+    if (alpha <= 0.004) discard;
+
+    gl_FragColor = vec4(litCol, alpha);
+  }
+`;
+
 export class ChristmasTree3DStage {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -158,6 +208,19 @@ export class ChristmasTree3DStage {
   };
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
+
+  // Curved panoramic Shanxia Art Museum winter-night architectural backdrop seamlessly feathered into the starry sky
+  private readonly backdropUniforms = {
+    uMap: { value: null as THREE.Texture | null },
+    uReady: { value: 0 },
+    uNight: { value: 0 },
+    uLight: { value: 0 },
+    uOpacity: { value: 1 },
+  };
+  private readonly backdropGeo: THREE.CylinderGeometry;
+  private readonly backdropMat: THREE.ShaderMaterial;
+  private readonly backdropMesh: THREE.Mesh;
+  private backdropTex: THREE.Texture | null = null;
 
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyDirLight: THREE.DirectionalLight;
@@ -259,6 +322,57 @@ export class ChristmasTree3DStage {
       depthWrite: false,
     });
     this.scene.add(new THREE.Mesh(this.skyGeo, this.skyMat));
+
+    // 16:9 proportion-locked curved scenic backdrop (radius 30, arc 118 deg, height 34.6 -> aspect 1.78, zero distortion)
+    const backdropArc = 2.06;
+    this.backdropGeo = new THREE.CylinderGeometry(
+      30,
+      30,
+      34.6,
+      48,
+      1,
+      true,
+      Math.PI - backdropArc * 0.5,
+      backdropArc,
+    );
+    this.backdropMat = new THREE.ShaderMaterial({
+      uniforms: this.backdropUniforms,
+      vertexShader: BACKDROP_VERTEX_SHADER,
+      fragmentShader: BACKDROP_FRAGMENT_SHADER,
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.backdropMesh = new THREE.Mesh(this.backdropGeo, this.backdropMat);
+    this.backdropMesh.position.set(0, 5.4, 0);
+    // Subtle yaw offset frames the red-roofed white museum & bell tower gracefully beside the foreground Christmas tree
+    this.backdropMesh.rotation.y = -0.14;
+    this.backdropMesh.renderOrder = -2;
+    this.scene.add(this.backdropMesh);
+
+    const texLoader = new THREE.TextureLoader();
+    texLoader.load(
+      './textures/shanxia-backdrop.webp',
+      (tex) => {
+        if (this.controlsAbortController.signal.aborted) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        this.backdropTex = tex;
+        this.backdropUniforms.uMap.value = tex;
+        this.backdropUniforms.uReady.value = 1;
+      },
+      undefined,
+      () => {
+        // Fallback gracefully to pure starry sky if backdrop texture is unavailable
+      },
+    );
 
     this.hemiLight = new THREE.HemisphereLight('#8bb4ea', '#3b4e6b', 0.88);
     this.scene.add(this.hemiLight);
@@ -430,6 +544,7 @@ export class ChristmasTree3DStage {
     }
     this.assembly = loaded;
     this.scene.add(loaded.root);
+    this.nebulaTree.captureRealisticScene(loaded.root);
     if (this.activeFocusPreset) {
       this.setCameraFocusPreset(this.activeFocusPreset);
     }
@@ -628,6 +743,7 @@ export class ChristmasTree3DStage {
       this.scene.remove(oldAssembly.root);
     }
     this.assembly = hdAssembly;
+    this.nebulaTree.captureRealisticScene(hdAssembly.root);
     this.shadowNeedsInitialRender = true;
     this.renderer.shadowMap.needsUpdate = true;
     oldAssembly?.dispose();
@@ -691,6 +807,7 @@ export class ChristmasTree3DStage {
       this.assembly.root.scale.setScalar(1);
       this.assembly.root.rotation.set(0, 0, 0);
       this.assembly.root.position.set(0, 0, 0);
+      this.assembly.uniforms.uDissolve.value = 0;
     }
   }
 
@@ -947,36 +1064,29 @@ export class ChristmasTree3DStage {
         }
       }
 
-      const hideRealistic = inNebulaMode || this.visualGather >= 0.992;
+      // Two-stage gather animation:
+      // Stage 1 (visualGather 0 -> 0.44): Realistic tree/bears dissolve in-place into 26,000 matching particles
+      // Stage 2 (visualGather 0.44 -> 1.0): Realistic geometry hidden; all 26,000 particles vortex-gather into singularity
+      const g = THREE.MathUtils.clamp(this.visualGather, 0, 1);
+      const dissolveFrac = THREE.MathUtils.clamp(g / 0.42, 0, 1);
+      const hideRealistic = inNebulaMode || g >= 0.43;
       this.assembly.root.visible = !hideRealistic;
+      this.assembly.uniforms.uDissolve.value = hideRealistic ? 1 : dissolveFrac;
 
       if (!hideRealistic) {
         this.syncAssemblyVisualState(this.assembly, state, dt);
 
-        // Apply vortex gravitational collapse around NEBULA_SINGULARITY_CENTER (0, 3.05, 0)
-        // Works seamlessly across GLB, procedural baroque pavilion, and rigged SkinnedMesh bears!
-        const g = THREE.MathUtils.clamp(this.visualGather, 0, 1);
-        if (g > 0.0005) {
-          const easeG = g * g * (3 - 2 * g);
-          const s = Math.max(0.002, Math.pow(1 - easeG, 1.35));
-          const spinRad = Math.pow(g, 1.75) * 2.15;
-          this.assembly.root.scale.setScalar(s);
-          this.assembly.root.rotation.set(0, spinRad, 0);
-          this.assembly.root.position.set(
-            NEBULA_SINGULARITY_CENTER.x * (1 - s),
-            NEBULA_SINGULARITY_CENTER.y * (1 - s),
-            NEBULA_SINGULARITY_CENTER.z * (1 - s),
-          );
-          const lightAtten = Math.max(0, 1 - g * 1.15);
+        // Keep realistic scene anchored in place (no toy shrinking) while fading out point lights as stardust takes over
+        this.assembly.root.scale.setScalar(1);
+        this.assembly.root.rotation.set(0, 0, 0);
+        this.assembly.root.position.set(0, 0, 0);
+        if (dissolveFrac > 0.001) {
+          const lightAtten = Math.max(0, 1 - dissolveFrac * 0.92);
           this.assembly.groundBounceMat.opacity *= lightAtten;
           this.assembly.archPointLight.intensity *= lightAtten;
           this.assembly.treeWarmFillLight.intensity *= lightAtten;
           this.assembly.coreGlowLight.intensity *= lightAtten;
           this.assembly.starPointLight.intensity *= lightAtten;
-        } else {
-          this.assembly.root.scale.setScalar(1);
-          this.assembly.root.rotation.set(0, 0, 0);
-          this.assembly.root.position.set(0, 0, 0);
         }
 
         // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
@@ -996,11 +1106,19 @@ export class ChristmasTree3DStage {
       }
     }
 
-    // 4. Atmospheric Sky Dome, Ambient Environment & HDR Bloom Strength
+    // 4. Atmospheric Sky Dome, Shanxia Art Museum Backdrop, Ambient Environment & HDR Bloom Strength
     const cosmicMix = Math.max(this.visualGather * 0.85, this.visualNebulaFade);
     this.skyUniforms.uNight.value = night;
     this.skyUniforms.uLight.value = state.lightCharge;
     this.skyUniforms.uNebula.value = cosmicMix;
+
+    const backdropFade = inNebulaMode
+      ? 0
+      : 1 - THREE.MathUtils.smoothstep(this.visualGather, 0.08, 0.56);
+    this.backdropUniforms.uNight.value = night;
+    this.backdropUniforms.uLight.value = state.lightCharge;
+    this.backdropUniforms.uOpacity.value = backdropFade;
+    this.backdropMesh.visible = backdropFade > 0.004 && this.backdropUniforms.uReady.value > 0.5;
 
     this.hemiLight.color.lerpColors(this.daySkyColor, this.nightSkyColor, night);
     this.hemiLight.groundColor.lerpColors(this.dayGroundColor, this.nightGroundColor, night);
@@ -1134,6 +1252,10 @@ export class ChristmasTree3DStage {
     this.snowCrystal.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
+    this.backdropGeo.dispose();
+    this.backdropMat.dispose();
+    this.backdropTex?.dispose();
+    this.backdropTex = null;
     this.envTarget.dispose();
     this.keyDirLight.shadow.map?.dispose();
     this.keyDirLight.dispose();

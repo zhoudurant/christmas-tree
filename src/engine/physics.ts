@@ -41,7 +41,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   lightChargeEnergy: 9.4,
   stageTransitionBeat: 0.28,
   litCompleteBeat: 0.45,
-  nebulaGatherEnergy: 8.6,
+  nebulaGatherEnergy: 10.2,
   nebulaBloomDurationSec: 2.05,
   springStiffness: 92,
   springDamping: 7.4,
