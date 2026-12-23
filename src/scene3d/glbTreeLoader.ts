@@ -726,6 +726,41 @@ async function buildSurfaceSnapped3DBulbs(
   };
 }
 
+function disposeObject3DResources(rootObj: THREE.Object3D): void {
+  const disposedGeometries = new Set<THREE.BufferGeometry>();
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposedTextures = new Set<THREE.Texture>();
+
+  rootObj.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
+      disposedGeometries.add(obj.geometry);
+      obj.geometry.dispose();
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (!m || disposedMaterials.has(m)) continue;
+      disposedMaterials.add(m);
+      if (m instanceof THREE.MeshStandardMaterial) {
+        for (const tex of [
+          m.map,
+          m.normalMap,
+          m.roughnessMap,
+          m.metalnessMap,
+          m.aoMap,
+          m.emissiveMap,
+        ]) {
+          if (tex && !disposedTextures.has(tex)) {
+            disposedTextures.add(tex);
+            tex.dispose();
+          }
+        }
+      }
+      m.dispose();
+    }
+  });
+}
+
 /**
  * Loads the high-fidelity optimized GLB Christmas tree, aligns it onto the mahogany & brass
  * music-box plinth, injects elastic 3D sway + world-normal snow + texture-guided light shaders,
@@ -737,6 +772,10 @@ export async function loadGlbChristmasTreeAssembly(
   palette: HolidayMaterialPalette,
   onProgress?: (fraction: number) => void,
 ): Promise<GlbTreeAssembly> {
+  if (renderer.getContext().isContextLost()) {
+    throw new Error('WebGL context is lost; aborting GLB/KTX2 asset load to avoid RGBA8 fallback');
+  }
+
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
@@ -750,11 +789,11 @@ export async function loadGlbChristmasTreeAssembly(
   loader.setKTX2Loader(ktx2Loader);
 
   const progressParts = [0, 0, 0];
-  const weights = [0.65, 0.09, 0.26] as const;
+  const weights = [0.69, 0.06, 0.25] as const;
   // Fallback byte estimates keep progress smooth when CDN compression omits Content-Length
   const fallbackBytes = assets.isMobile
-    ? ([4_560_000, 820_000, 1_740_000] as const)
-    : ([14_830_000, 1_920_000, 5_970_000] as const);
+    ? ([3_900_000, 420_000, 1_300_000] as const)
+    : ([11_660_000, 1_020_000, 4_310_000] as const);
 
   const reportCombinedProgress = (): void => {
     if (!onProgress) return;
@@ -801,13 +840,28 @@ export async function loadGlbChristmasTreeAssembly(
   let archGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>>;
   let giantGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>>;
   try {
-    [gltf, archGltf, giantGltf] = await Promise.all([
+    const settled = await Promise.allSettled([
       loadOne(assets.treeUrl, 0),
       loadOne(assets.archBearUrl, 1),
       loadOne(assets.giantBearUrl, 2),
     ]);
+    const rejected = settled.find(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    if (rejected) {
+      // Wait for all sibling loads before disposing fulfilled GLTFs & terminating KTX2 workers
+      for (const item of settled) {
+        if (item.status === 'fulfilled') {
+          disposeObject3DResources(item.value.scene);
+        }
+      }
+      throw rejected.reason;
+    }
+    gltf = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
+    archGltf = (settled[1] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
+    giantGltf = (settled[2] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
   } finally {
-    // Terminate Basis transcoder Web Workers once textures are transcoded to GPU-compressed buffers
+    // Terminate Basis transcoder Web Workers once all pending loads settle
     ktx2Loader.dispose();
   }
 
@@ -1366,21 +1420,7 @@ export async function loadGlbChristmasTreeAssembly(
       for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();
       for (const scenePart of [glbScene, ...mountedBearScenes]) {
-        scenePart.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.geometry?.dispose();
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) {
-                m.map?.dispose();
-                m.normalMap?.dispose();
-                m.roughnessMap?.dispose();
-                m.metalnessMap?.dispose();
-              }
-              m.dispose();
-            }
-          }
-        });
+        disposeObject3DResources(scenePart);
       }
     },
   };

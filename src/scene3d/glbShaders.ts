@@ -213,11 +213,23 @@ export function patchGlbMaterialWithHolidayEffects(
         rawWorldPos = modelMatrix * rawWorldPos;
 
         vCustomWorldPos = rawWorldPos.xyz;
-        mat3 normMat = mat3(modelMatrix);
+        vec3 invScaledObjNormal = objectNormal;
         #ifdef USE_INSTANCING
-          normMat = normMat * mat3(instanceMatrix);
+          mat3 instM3 = mat3(instanceMatrix);
+          vec3 instScaleSq = vec3(
+            max(1e-6, dot(instM3[0], instM3[0])),
+            max(1e-6, dot(instM3[1], instM3[1])),
+            max(1e-6, dot(instM3[2], instM3[2]))
+          );
+          invScaledObjNormal = instM3 * (invScaledObjNormal / instScaleSq);
         #endif
-        vCustomWorldNormal = normalize(normMat * objectNormal);
+        mat3 worldM3 = mat3(modelMatrix);
+        vec3 worldScaleSq = vec3(
+          max(1e-6, dot(worldM3[0], worldM3[0])),
+          max(1e-6, dot(worldM3[1], worldM3[1])),
+          max(1e-6, dot(worldM3[2], worldM3[2]))
+        );
+        vCustomWorldNormal = normalize(worldM3 * (invScaledObjNormal / worldScaleSq));
 
         vec3 swayedWorld = ${enableSway ? 'applyHolidaySway(rawWorldPos.xyz)' : 'rawWorldPos.xyz'};
 
@@ -226,17 +238,6 @@ export function patchGlbMaterialWithHolidayEffects(
           vec3 swayedWorldNormal = ${enableSway ? 'applyHolidaySwayNormal(rawWorldPos.xyz, vCustomWorldNormal)' : 'vCustomWorldNormal'};
           vNormal = normalize((viewMatrix * vec4(swayedWorldNormal, 0.0)).xyz);
         #endif
-
-        // Subtle tactile upward snow thickness puff on upward-facing upper ledges
-        ${
-          options.enableSnow
-            ? `
-        float snowHeightGate = smoothstep(0.28, 0.72, rawWorldPos.y);
-        float snowUp = smoothstep(0.36, 0.85, vCustomWorldNormal.y);
-        swayedWorld += vCustomWorldNormal * (0.016 * snowUp * snowHeightGate * uSnowCover * ${options.snowStrength.toFixed(2)});
-        `
-            : ''
-        }
 
         vec4 mvPosition = viewMatrix * vec4(swayedWorld, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -369,6 +370,8 @@ export function patchGlbMaterialWithHolidayEffects(
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          vec3 baseAlbedoPreSnow = diffuseColor.rgb;
+          float holidaySnowMask = 0.0;
           float plushFuzz = valueNoise3(vCustomWorldPos * 62.0);
           `,
         )
@@ -384,6 +387,14 @@ export function patchGlbMaterialWithHolidayEffects(
           metalnessFactor *= 0.2;
           `,
         );
+    } else if (options.enableTextureLights) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 baseAlbedoPreSnow = diffuseColor.rgb;
+        float holidaySnowMask = 0.0;
+        `,
+      );
     }
 
     if (options.enableTextureLights) {

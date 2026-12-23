@@ -822,7 +822,9 @@ body {
   .loading-overlay[data-state='ready'] .gift-bow-wrap,
   .loading-overlay[data-state='ready'] .bow-spark,
   .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn,
-  .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn::after {
+  .loading-overlay[data-state='ready']:not(.is-hidden) .loading-enter-btn::after,
+  .slider-knob.is-idle,
+  .pill-btn.is-resnowing .pill-icon {
     animation: none;
   }
 

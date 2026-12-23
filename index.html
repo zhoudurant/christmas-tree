@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <title>Merry Christmas</title>
     <meta
@@ -33,8 +33,6 @@
         class="loading-overlay"
         id="loadingOverlay"
         data-state="loading"
-        role="status"
-        aria-live="polite"
         aria-label="正在打包圣诞礼物"
       >
         <!-- Full-viewport burgundy velvet gift-box lid surface -->
@@ -280,8 +278,8 @@
 
         <!-- Bottom-center wrapping status that smoothly morphs into "领取圣诞礼物" -->
         <div class="gift-footer-slot">
-          <div class="loading-progress-pill" id="loadingProgressPill" aria-live="off">
-            <span class="loading-progress-text">正在打包圣诞礼物…</span>
+          <div class="loading-progress-pill" id="loadingProgressPill" role="status" aria-live="polite">
+            <span class="loading-progress-text" id="loadingProgressText">正在打包圣诞礼物…</span>
             <span class="loading-percent" id="loadingPercent">0%</span>
           </div>
 

@@ -14,6 +14,12 @@ import {
   stepGiftWrapProgress,
   type GiftWrapProgressState,
 } from './ui/giftWrapProgress';
+import {
+  parseInspectionUrlParams,
+  resolveAssetTier,
+  resolveContextRestoredOutcome,
+  type LoadingOverlayState,
+} from './ui/overlayLifecycle';
 import { TactileSliderControl } from './ui/sliderControl';
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -24,14 +30,20 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-type LoadingOverlayState = 'loading' | 'ready' | 'unwrapping' | 'error';
-
 const UNWRAP_DURATION_MS = 520;
+const CONTEXT_LOST_RECOVERY_TIMEOUT_MS = 8000;
+
+function withModelHash(relModelPath: string): string {
+  const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
+  const hash = hashes[relModelPath];
+  return hash ? `./models/${relModelPath}?v=${hash}` : `./models/${relModelPath}`;
+}
 
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLElement>('appShell');
   const webglStage = requireElement<HTMLElement>('webglStage');
   const loadingOverlay = requireElement<HTMLElement>('loadingOverlay');
+  const loadingProgressText = requireElement<HTMLElement>('loadingProgressText');
   const loadingPercent = requireElement<HTMLElement>('loadingPercent');
   const loadingEnterBtn = requireElement<HTMLButtonElement>('loadingEnterBtn');
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
@@ -42,28 +54,46 @@ async function bootstrap(): Promise<void> {
   const snowResetOverlay = requireElement<HTMLElement>('snowResetOverlay');
   const snowResetVeil = requireElement<HTMLElement>('snowResetVeil');
 
-  const urlParams = new URLSearchParams(window.location.search);
-  const tierParam = urlParams.get('tier');
-  // Use desktop high-fidelity models & rendering on all devices by default (keep ?tier=mobile for comparison)
-  const isMobileTier = tierParam === 'mobile';
+  const parsedParams = parseInspectionUrlParams(window.location.search);
+  const deviceMemoryGb =
+    typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory === 'number'
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      : null;
+  let isMobileTier =
+    resolveAssetTier({
+      tierOverride: parsedParams.tierOverride,
+      deviceMemoryGb,
+      lowCapabilityGpu: false,
+    }) === 'mobile';
   appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
   appShell.dataset.entered = 'false';
 
-  const angleParam = urlParams.get('angle');
-  const focusParam = urlParams.get('focus');
-  const skipEntryOverlay = angleParam !== null || focusParam !== null;
+  const { angleDeg, focusPreset, skipEntryOverlay } = parsedParams;
 
   let isModelReady = false;
   let isContextLost = false;
   let hasEntered = false;
   let loadingState: LoadingOverlayState = 'loading';
+  let stateBeforeContextLoss: LoadingOverlayState = 'loading';
   let unwrapTimerId: number | null = null;
   let unwrapRevealTimerId: number | null = null;
   let bloomPrewarmTimerId: number | null = null;
+  let contextLostTimeoutId: number | null = null;
   let unwrapLidStillOpaque = false;
   let rawDownloadProgress = 0;
   let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
   let lastPercentText = '';
+  let snowWipeActive = false;
+  let snowWipeElapsed = 0;
+  let snowWipeResetApplied = false;
+  let activeLoadToken = 0;
+
+  const clearContextLostTimer = (): void => {
+    if (contextLostTimeoutId !== null) {
+      window.clearTimeout(contextLostTimeoutId);
+      contextLostTimeoutId = null;
+    }
+  };
 
   const clearUnwrapTimer = (): void => {
     if (unwrapTimerId !== null) {
@@ -97,7 +127,7 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  const setLoadingOverlayState = (nextState: LoadingOverlayState): void => {
+  const setLoadingOverlayState = (nextState: LoadingOverlayState, customLoadingLabel?: string): void => {
     loadingState = nextState;
     loadingOverlay.dataset.state = nextState;
 
@@ -111,6 +141,10 @@ async function bootstrap(): Promise<void> {
     loadingRetryBtn.hidden = !isError;
     loadingRetryBtn.disabled = !isError;
 
+    if (nextState === 'loading') {
+      loadingProgressText.textContent = customLoadingLabel ?? '正在打包圣诞礼物…';
+    }
+
     if (isReady) {
       loadingOverlay.setAttribute('aria-label', '圣诞礼物打包完成，点击领取圣诞礼物');
     } else if (nextState === 'unwrapping') {
@@ -118,12 +152,12 @@ async function bootstrap(): Promise<void> {
     } else if (isError) {
       loadingOverlay.setAttribute('aria-label', '加载失败，请点击重新加载');
     } else {
-      loadingOverlay.setAttribute('aria-label', '正在打包圣诞礼物');
+      loadingOverlay.setAttribute('aria-label', customLoadingLabel ?? '正在打包圣诞礼物');
     }
   };
 
-  const showLoadingOverlay = (nextState: LoadingOverlayState): void => {
-    setLoadingOverlayState(nextState);
+  const showLoadingOverlay = (nextState: LoadingOverlayState, customLoadingLabel?: string): void => {
+    setLoadingOverlayState(nextState, customLoadingLabel);
     loadingOverlay.classList.remove('is-hidden');
     loadingOverlay.removeAttribute('aria-hidden');
   };
@@ -149,6 +183,7 @@ async function bootstrap(): Promise<void> {
   setLoadingOverlayState('loading');
 
   let stage: ChristmasTree3DStage;
+  let finishSnowWipe = (): void => {};
   try {
     stage = new ChristmasTree3DStage(
       webglStage,
@@ -157,24 +192,52 @@ async function bootstrap(): Promise<void> {
       (lost) => {
         isContextLost = lost;
         if (lost) {
+          stateBeforeContextLoss = loadingState;
           clearUnwrapTimer();
-          // Always revert to pure loading state on WebGL context loss; never re-prompt entry if already entered
-          showLoadingOverlay('loading');
-        } else if (isModelReady) {
-          stage.render(0, state);
-          if (hasEntered || skipEntryOverlay) {
-            hasEntered = true;
-            appShell.dataset.entered = 'true';
+          clearContextLostTimer();
+          if (snowWipeActive) {
+            finishSnowWipe();
+          }
+          const lossLabel = hasEntered ? '3D 画面恢复中…' : '正在打包圣诞礼物…';
+          showLoadingOverlay('loading', lossLabel);
+          if (hasEntered) {
+            lastPercentText = '';
+            loadingPercent.textContent = '';
+          }
+          contextLostTimeoutId = window.setTimeout(() => {
+            contextLostTimeoutId = null;
+            if (isContextLost) {
+              showLoadingOverlay('error');
+            }
+          }, CONTEXT_LOST_RECOVERY_TIMEOUT_MS);
+        } else {
+          clearContextLostTimer();
+          const outcome = resolveContextRestoredOutcome({
+            stateBeforeLoss: stateBeforeContextLoss,
+            isModelReady,
+            hasEntered,
+            skipEntryOverlay,
+          });
+          if (isModelReady) {
+            stage.render(0, state);
+          }
+          if (outcome.action === 'hide') {
+            if (outcome.markEntered) {
+              hasEntered = true;
+              appShell.dataset.entered = 'true';
+            }
             hideLoadingOverlay();
           } else {
-            giftWrapState = {
-              visualProgress: 1,
-              rawDownloadProgress: 1,
-              isModelReady: true,
-              elapsedSec: giftWrapState.elapsedSec,
-            };
-            applyGiftWrapVisuals(giftWrapState);
-            showLoadingOverlay('ready');
+            if (outcome.fillWrapComplete) {
+              giftWrapState = {
+                visualProgress: 1,
+                rawDownloadProgress: 1,
+                isModelReady: true,
+                elapsedSec: giftWrapState.elapsedSec,
+              };
+              applyGiftWrapVisuals(giftWrapState);
+            }
+            showLoadingOverlay(outcome.state);
           }
         }
       },
@@ -190,15 +253,21 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  // Re-evaluate asset tier after WebGL capability probe (auto-fallback to compact mobile models on low-capability GPUs)
+  isMobileTier =
+    resolveAssetTier({
+      tierOverride: parsedParams.tierOverride,
+      deviceMemoryGb,
+      lowCapabilityGpu: stage.isLowCapabilityGpu(),
+    }) === 'mobile';
+  appShell.dataset.assetTier = isMobileTier ? 'mobile' : 'desktop';
+
   // Optional URL params (?angle=32, ?focus=giant-bear | arch-bear) for deterministic inspection
-  if (angleParam !== null) {
-    const parsed = Number(angleParam);
-    if (Number.isFinite(parsed)) {
-      stage.setCameraOrbitDeg(parsed, 5, true);
-    }
+  if (angleDeg !== null) {
+    stage.setCameraOrbitDeg(angleDeg, 5, true);
   }
-  if (focusParam === 'giant-bear' || focusParam === 'arch-bear') {
-    stage.setCameraFocusPreset(focusParam);
+  if (focusPreset !== null) {
+    stage.setCameraFocusPreset(focusPreset);
   }
 
   const sound = new HolidaySoundEngine();
@@ -403,18 +472,16 @@ async function bootstrap(): Promise<void> {
     syncMuteButton();
   });
 
-  let snowWipeActive = false;
-  let snowWipeElapsed = 0;
-  let snowWipeResetApplied = false;
   const SNOW_WIPE_APPROACH_SEC = 1.95;
   const SNOW_WIPE_HOLD_SEC = 0.25;
   const SNOW_WIPE_FADE_SEC = 0.95;
   const SNOW_WIPE_TOTAL_SEC =
     SNOW_WIPE_APPROACH_SEC + SNOW_WIPE_HOLD_SEC + SNOW_WIPE_FADE_SEC;
 
-  const finishSnowWipe = (): void => {
+  finishSnowWipe = (): void => {
     snowWipeActive = false;
     snowWipeResetApplied = false;
+    slider.setDisabled(false);
     resetBtn.classList.remove('is-resnowing');
     snowResetOverlay.classList.remove('is-active');
     snowResetVeil.style.opacity = '0';
@@ -422,10 +489,14 @@ async function bootstrap(): Promise<void> {
   };
 
   resetBtn.addEventListener('click', () => {
-    if (!isModelReady || !hasEntered || snowWipeActive) return;
+    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) return;
     snowWipeActive = true;
     snowWipeElapsed = 0;
     snowWipeResetApplied = false;
+    slider.setDisabled(true);
+    if (document.activeElement === sliderTrack) {
+      sliderTrack.blur();
+    }
     resetBtn.classList.add('is-resnowing');
     snowResetOverlay.classList.add('is-active');
     snowResetVeil.style.opacity = '0';
@@ -452,7 +523,12 @@ async function bootstrap(): Promise<void> {
     prevTimestamp = now;
 
     const clampedDt = Math.min(rawDt, 0.05);
-    if (!hasEntered && !skipEntryOverlay && loadingState === 'loading' && !isContextLost) {
+    if (isContextLost) {
+      rafId = window.requestAnimationFrame(frame);
+      return;
+    }
+
+    if (!hasEntered && loadingState === 'loading') {
       giftWrapState = stepGiftWrapProgress(
         giftWrapState,
         rawDownloadProgress,
@@ -460,7 +536,7 @@ async function bootstrap(): Promise<void> {
         clampedDt,
       );
       applyGiftWrapVisuals(giftWrapState);
-      if (evaluateGiftWrapChannels(giftWrapState).isWrapComplete) {
+      if (!skipEntryOverlay && evaluateGiftWrapChannels(giftWrapState).isWrapComplete) {
         showLoadingOverlay('ready');
         // Once ribbons & bow are settled and waiting for the user's click, silently pre-warm Bloom
         if (bloomPrewarmTimerId === null) {
@@ -475,6 +551,7 @@ async function bootstrap(): Promise<void> {
     }
 
     let snowfallBoost = 0;
+    let renderedThisFrame = false;
     if (isModelReady && hasEntered) {
       if (snowWipeActive) {
         snowWipeElapsed += clampedDt;
@@ -498,6 +575,7 @@ async function bootstrap(): Promise<void> {
             stage.setSnowCrystalTransition(false, 1, 0, tWipe);
             stage.render(0, state, 0);
             syncDomHud(state);
+            renderedThisFrame = true;
           }
           snowResetVeil.style.opacity = '1';
         } else if (tWipe < SNOW_WIPE_TOTAL_SEC) {
@@ -509,6 +587,7 @@ async function bootstrap(): Promise<void> {
             stage.setSnowCrystalTransition(false, 1, 0, tWipe);
             stage.render(0, state, 0);
             syncDomHud(state);
+            renderedThisFrame = true;
           }
           const q = Math.min(
             1,
@@ -524,6 +603,7 @@ async function bootstrap(): Promise<void> {
             state = createStateAtProgress(1, 0, state.elapsedTime);
             stage.render(0, state, 0);
             syncDomHud(state);
+            renderedThisFrame = true;
           }
           finishSnowWipe();
         }
@@ -545,9 +625,8 @@ async function bootstrap(): Promise<void> {
     const isCoveredByOpaqueGiftLid =
       unwrapLidStillOpaque ||
       (!hasEntered &&
-        !skipEntryOverlay &&
         (loadingState === 'loading' || loadingState === 'ready' || loadingState === 'error'));
-    if (!isCoveredByOpaqueGiftLid) {
+    if (!isCoveredByOpaqueGiftLid && !renderedThisFrame) {
       stage.render(clampedDt, state, snowfallBoost);
       syncDomHud(state);
     }
@@ -575,9 +654,11 @@ async function bootstrap(): Promise<void> {
 
   startLoop();
 
-  const modelDir = isMobileTier ? './models/mobile' : './models';
+  const modelPrefix = isMobileTier ? 'mobile/' : '';
   const loadSceneModels = async (): Promise<void> => {
+    const token = ++activeLoadToken;
     clearUnwrapTimer();
+    clearContextLostTimer();
     isModelReady = false;
     rawDownloadProgress = 0;
     giftWrapState = createInitialGiftWrapState();
@@ -588,19 +669,22 @@ async function bootstrap(): Promise<void> {
     try {
       await stage.loadModel(
         {
-          treeUrl: `${modelDir}/happy-christmas.glb`,
-          archBearUrl: `${modelDir}/arch-bear.glb`,
-          giantBearUrl: `${modelDir}/giant-bear.glb`,
+          treeUrl: withModelHash(`${modelPrefix}happy-christmas.glb`),
+          archBearUrl: withModelHash(`${modelPrefix}arch-bear.glb`),
+          giantBearUrl: withModelHash(`${modelPrefix}giant-bear.glb`),
           isMobile: isMobileTier,
         },
         (fraction) => {
+          if (token !== activeLoadToken) return;
           rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
         },
       );
+      if (token !== activeLoadToken) return;
       isModelReady = true;
       // Yield one frame after shader/bloom prewarm before painting the resting snow-covered scene
       // into the hidden canvas so two heavy GPU passes never stack into a single frame.
       await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
+      if (token !== activeLoadToken) return;
       stage.render(0, state);
       telemetryTick = 0;
       syncDomHud(state);
@@ -610,11 +694,13 @@ async function bootstrap(): Promise<void> {
       }
 
       if (skipEntryOverlay) {
+        stage.prewarmBloom();
         hasEntered = true;
         appShell.dataset.entered = 'true';
         hideLoadingOverlay();
       }
     } catch (err) {
+      if (token !== activeLoadToken) return;
       clearUnwrapTimer();
       showLoadingOverlay('error');
       console.error('Failed to load GLB model:', err);

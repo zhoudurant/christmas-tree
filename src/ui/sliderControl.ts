@@ -11,6 +11,7 @@ export class TactileSliderControl {
   private position = 0;
   private targetKeyboardPos = 0;
   private isDragging = false;
+  private isDisabled = false;
   private activePointerId: number | null = null;
   private hasInteracted = false;
   private keyboardHoldTimer: number | null = null;
@@ -19,6 +20,7 @@ export class TactileSliderControl {
   private lastAriaValue = Number.NaN;
   private cachedMinX = 0;
   private cachedSpan = 0;
+  private readonly abortController = new AbortController();
 
   constructor(
     trackEl: HTMLElement,
@@ -62,15 +64,49 @@ export class TactileSliderControl {
     this.cachedSpan = 0;
   }
 
+  public setDisabled(disabled: boolean): void {
+    this.isDisabled = disabled;
+    if (disabled) {
+      this.releaseActiveInteraction(false);
+    }
+  }
+
   public reset(): void {
+    this.releaseActiveInteraction(false);
     this.position = 0;
     this.targetKeyboardPos = 0;
-    this.isDragging = false;
-    this.keyboardDriving = false;
-    this.activePointerId = null;
     this.hasInteracted = false;
     this.knobEl.classList.add('is-idle');
     this.renderKnob();
+  }
+
+  public dispose(): void {
+    this.releaseActiveInteraction(false);
+    this.abortController.abort();
+  }
+
+  private releaseActiveInteraction(notifyInteract: boolean): void {
+    if (this.keyboardHoldTimer !== null) {
+      window.clearTimeout(this.keyboardHoldTimer);
+      this.keyboardHoldTimer = null;
+    }
+    this.keyboardDriving = false;
+    const pointerId = this.activePointerId;
+    const wasDragging = this.isDragging;
+    this.isDragging = false;
+    this.activePointerId = null;
+    if (pointerId !== null) {
+      try {
+        if (this.trackEl.hasPointerCapture(pointerId)) {
+          this.trackEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    if (notifyInteract && wasDragging) {
+      this.onInteract();
+    }
   }
 
   private markInteracted(): void {
@@ -111,63 +147,97 @@ export class TactileSliderControl {
   }
 
   private bindEvents(): void {
-    this.trackEl.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') {
-        e.preventDefault();
-      }
-      this.markInteracted();
-      this.keyboardDriving = false;
-      this.isDragging = true;
-      this.activePointerId = e.pointerId;
-      this.refreshTrackMetrics();
-      try {
-        this.trackEl.setPointerCapture(e.pointerId);
-      } catch {
-        // Synthetic pointer events in automated browsers may not carry an active capture id
-      }
-      this.position = this.clientXToNormalized(e.clientX);
-      this.renderKnob();
-    });
+    const { signal } = this.abortController;
 
-    this.trackEl.addEventListener('pointermove', (e: PointerEvent) => {
-      if (!this.isDragging) return;
-      if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
-      this.position = this.clientXToNormalized(e.clientX);
-      this.renderKnob();
-    });
+    this.trackEl.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        if (this.isDisabled) return;
+        // Ignore non-primary mouse buttons (prevents right-click context menu from sticking drag state)
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        // Ignore secondary fingers while an active drag is already in flight (prevents fake velocity spikes)
+        if (this.isDragging) return;
+        if (e.pointerType === 'mouse') {
+          e.preventDefault();
+        }
+        this.markInteracted();
+        if (this.keyboardHoldTimer !== null) {
+          window.clearTimeout(this.keyboardHoldTimer);
+          this.keyboardHoldTimer = null;
+        }
+        this.keyboardDriving = false;
+        this.isDragging = true;
+        this.activePointerId = e.pointerId;
+        this.refreshTrackMetrics();
+        try {
+          this.trackEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Synthetic pointer events in automated browsers may not carry an active capture id
+        }
+        this.position = this.clientXToNormalized(e.clientX);
+        this.renderKnob();
+      },
+      { signal },
+    );
+
+    this.trackEl.addEventListener(
+      'pointermove',
+      (e: PointerEvent) => {
+        if (!this.isDragging || this.isDisabled) return;
+        if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+        this.position = this.clientXToNormalized(e.clientX);
+        this.renderKnob();
+      },
+      { signal },
+    );
 
     const releasePointer = (e: PointerEvent): void => {
       if (!this.isDragging) return;
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
-      this.isDragging = false;
-      this.activePointerId = null;
-      this.onInteract();
-      try {
-        if (this.trackEl.hasPointerCapture(e.pointerId)) {
-          this.trackEl.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // Ignore
-      }
+      this.releaseActiveInteraction(true);
     };
 
-    this.trackEl.addEventListener('pointerup', releasePointer);
-    this.trackEl.addEventListener('pointercancel', releasePointer);
+    this.trackEl.addEventListener('pointerup', releasePointer, { signal });
+    this.trackEl.addEventListener('pointercancel', releasePointer, { signal });
+    this.trackEl.addEventListener('lostpointercapture', releasePointer, { signal });
+
+    window.addEventListener(
+      'blur',
+      () => {
+        this.releaseActiveInteraction(false);
+      },
+      { signal },
+    );
+
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this.releaseActiveInteraction(false);
+        }
+      },
+      { signal },
+    );
 
     // Keyboard accessibility: pressing Left / Right shakes the slider vigorously
-    this.trackEl.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      e.preventDefault();
-      this.markInteracted();
-      this.keyboardDriving = true;
-      this.targetKeyboardPos = e.key === 'ArrowLeft' ? -0.78 : 0.78;
-      if (this.keyboardHoldTimer !== null) {
-        window.clearTimeout(this.keyboardHoldTimer);
-      }
-      this.keyboardHoldTimer = window.setTimeout(() => {
-        this.keyboardDriving = false;
-        this.keyboardHoldTimer = null;
-      }, 240);
-    });
+    this.trackEl.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (this.isDisabled) return;
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        this.markInteracted();
+        this.keyboardDriving = true;
+        this.targetKeyboardPos = e.key === 'ArrowLeft' ? -0.78 : 0.78;
+        if (this.keyboardHoldTimer !== null) {
+          window.clearTimeout(this.keyboardHoldTimer);
+        }
+        this.keyboardHoldTimer = window.setTimeout(() => {
+          this.keyboardDriving = false;
+          this.keyboardHoldTimer = null;
+        }, 240);
+      },
+      { signal },
+    );
   }
 }

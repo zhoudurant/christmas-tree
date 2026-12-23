@@ -301,7 +301,8 @@ export class HolidaySoundEngine {
   }
 
   /**
-   * Returns true once browser audio output is actively running and producing sound (not blocked by autoplay).
+   * Returns true once browser audio output is unlocked and actively running (even while BGM is still
+   * downloading/decoding, so the mute button reflects intent accurately and allows early muting).
    */
   public isAudioActive(): boolean {
     if (this.muted || this.pageHidden) return false;
@@ -309,8 +310,7 @@ export class HolidaySoundEngine {
     return Boolean(
       this.ctx &&
         this.ctx.state === 'running' &&
-        (!this.needsIosSessionKick || this.iosSessionUnlocked) &&
-        (this.bgmSource || this.bgmBuffer),
+        (!this.needsIosSessionKick || this.iosSessionUnlocked),
     );
   }
 
@@ -344,6 +344,11 @@ export class HolidaySoundEngine {
     } else if (!this.muted) {
       enablePlaybackAudioSession();
       if (this.ctx.state !== 'running') {
+        // Guard against OS clock freeze during background suspend leaving stale high gain
+        if (this.bgmFadeState.activeFade?.mode === 'out') {
+          this.bgmFadeState.settledGain = BGM_MIN_GAIN;
+          this.bgmFadeState.activeFade = null;
+        }
         const resumeCtx = this.ctx;
         void resumeCtx
           .resume()
@@ -521,6 +526,7 @@ export class HolidaySoundEngine {
     if (!OfflineCtor) return;
 
     this.bgmDecoding = true;
+    let offlineFailed = false;
     try {
       const raw = await this.bgmRawPromise;
       if (!raw || this.bgmBuffer) return;
@@ -535,9 +541,20 @@ export class HolidaySoundEngine {
         this.notifyStateChange();
       }
     } catch {
-      // Will decode on the live AudioContext once unlocked
+      offlineFailed = true;
     } finally {
       this.bgmDecoding = false;
+    }
+
+    if (
+      offlineFailed &&
+      !this.bgmBuffer &&
+      this.ctx &&
+      this.ctx.state === 'running' &&
+      !this.muted &&
+      !this.pageHidden
+    ) {
+      void this.decodeAndStartBgm(this.ctx);
     }
   }
 
@@ -553,6 +570,7 @@ export class HolidaySoundEngine {
           .then(() => {
             this.iosSessionUnlocked = true;
             this.iosSessionPending = false;
+            this.notifyStateChange();
           })
           .catch(() => {
             // Allow retry on subsequent qualifying gestures (e.g. click)
@@ -561,6 +579,7 @@ export class HolidaySoundEngine {
       } else {
         this.iosSessionUnlocked = true;
         this.iosSessionPending = false;
+        this.notifyStateChange();
       }
     } catch {
       this.iosSessionPending = false;
@@ -691,7 +710,18 @@ export class HolidaySoundEngine {
     const el = this.fallbackAudio;
     if (!el) return;
 
-    if (this.muted || this.pageHidden) {
+    if (this.pageHidden) {
+      // Browsers freeze requestAnimationFrame while backgrounded; pause immediately so audio never leaks
+      this.cancelFallbackFade();
+      this.setFallbackVolumeSafe(el, 0);
+      if (!el.paused) {
+        el.pause();
+        this.notifyStateChange();
+      }
+      return;
+    }
+
+    if (this.muted) {
       if (el.paused) {
         this.cancelFallbackFade();
         this.setFallbackVolumeSafe(el, 0);
@@ -1042,6 +1072,17 @@ export class HolidaySoundEngine {
     overtone.connect(overtoneGain);
     overtoneGain.connect(noteGain);
     noteGain.connect(bellBus);
+
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        overtone.disconnect();
+        overtoneGain.disconnect();
+        noteGain.disconnect();
+      } catch {
+        // Ignore in synthetic test mocks lacking disconnect()
+      }
+    };
 
     osc.start(startTime);
     overtone.start(startTime);

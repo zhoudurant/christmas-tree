@@ -27,7 +27,13 @@ function patchSnowfieldMaterial(mat: THREE.MeshPhysicalMaterial): void {
         `#include <worldpos_vertex>
         vec4 snowWp = modelMatrix * vec4(transformed, 1.0);
         vSnowWorldPos = snowWp.xyz;
-        vSnowWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+        mat3 snowM3 = mat3(modelMatrix);
+        vec3 snowInvScaleSq = vec3(
+          max(1e-6, dot(snowM3[0], snowM3[0])),
+          max(1e-6, dot(snowM3[1], snowM3[1])),
+          max(1e-6, dot(snowM3[2], snowM3[2]))
+        );
+        vSnowWorldNormal = normalize(snowM3 * (objectNormal / snowInvScaleSq));`,
       );
 
     shader.fragmentShader = shader.fragmentShader

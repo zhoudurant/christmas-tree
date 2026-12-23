@@ -105,6 +105,8 @@ export class ChristmasTree3DStage {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
+  private readonly outputPass: OutputPass;
+  private readonly bloomSupported: boolean;
   private envTarget: THREE.WebGLRenderTarget;
 
   private readonly palette = createHolidayMaterialPalette();
@@ -150,12 +152,17 @@ export class ChristmasTree3DStage {
   private spacePanActive = false;
   private orbitPointerId: number | null = null;
   private readonly activePointers = new Map<number, { x: number; y: number }>();
+  private pinchPointerIds: readonly [number, number] | null = null;
   private lastPinchDistance: number | null = null;
   private lastPinchMidX: number | null = null;
   private lastPinchMidY: number | null = null;
   private lastTapTimeMs = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
   private lastOrbitX = 0;
   private lastOrbitY = 0;
+  private cachedViewportHeight = 1;
+  private loadGeneration = 0;
   private customCameraFocus: { readonly target: THREE.Vector3; readonly distance: number } | null =
     null;
   private parallaxX = 0;
@@ -196,7 +203,7 @@ export class ChristmasTree3DStage {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.debug.checkShaderErrors = false;
+    this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -254,11 +261,16 @@ export class ChristmasTree3DStage {
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
     const dpr = this.renderer.getPixelRatio();
+    const supportsHalfFloatTarget =
+      this.renderer.extensions.has('EXT_color_buffer_float') ||
+      this.renderer.extensions.has('EXT_color_buffer_half_float');
+    this.bloomSupported = supportsHalfFloatTarget;
+
     // High-DPI displays (Mac Retina 2x / iPhone) already super-sample edges; using 2x MSAA
     // instead of 4x halves HalfFloat resolve bandwidth with identical visual crispness.
-    const msaaSamples = isMobile ? 0 : this.isMobileDevice ? 2 : dpr >= 1.5 ? 2 : 4;
+    const msaaSamples = isMobile || !supportsHalfFloatTarget ? 0 : this.isMobileDevice ? 2 : dpr >= 1.5 ? 2 : 4;
     const rt = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
+      type: supportsHalfFloatTarget ? THREE.HalfFloatType : THREE.UnsignedByteType,
       samples: msaaSamples,
     });
     this.composer = new EffectComposer(this.renderer, rt);
@@ -270,18 +282,26 @@ export class ChristmasTree3DStage {
       this.lastSceneTriangles = renderer.info.render.triangles;
     };
     this.composer.addPass(renderPass);
+    const halfW = Math.max(1, Math.round(width * dpr * 0.5));
+    const halfH = Math.max(1, Math.round(height * dpr * 0.5));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
+      new THREE.Vector2(halfW, halfH),
       0.0,
       BLOOM_RADIUS,
       BLOOM_THRESHOLD,
     );
+    this.bloomPass.enabled = false;
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
 
     this.bindOrbitControls();
     this.bindContextEvents();
     this.resize();
+  }
+
+  public isLowCapabilityGpu(): boolean {
+    return !this.bloomSupported;
   }
 
   private buildEnvironmentTarget(): THREE.WebGLRenderTarget {
@@ -324,33 +344,47 @@ export class ChristmasTree3DStage {
 
   private bindContextEvents(): void {
     const dom = this.renderer.domElement;
-    dom.addEventListener('webglcontextlost', (e: Event) => {
-      e.preventDefault();
-      this.contextLost = true;
-      this.onContextStatusChange?.(true);
-    });
-    dom.addEventListener('webglcontextrestored', () => {
-      this.envTarget.dispose();
-      this.envTarget = this.buildEnvironmentTarget();
-      this.scene.environment = this.envTarget.texture;
-      this.contextLost = false;
-      this.shadowNeedsInitialRender = true;
-      this.renderer.shadowMap.needsUpdate = true;
-      this.resize();
-      this.onContextStatusChange?.(false);
-    });
+    const { signal } = this.controlsAbortController;
+    dom.addEventListener(
+      'webglcontextlost',
+      (e: Event) => {
+        e.preventDefault();
+        this.contextLost = true;
+        this.onContextStatusChange?.(true);
+      },
+      { signal },
+    );
+    dom.addEventListener(
+      'webglcontextrestored',
+      () => {
+        this.envTarget.dispose();
+        this.envTarget = this.buildEnvironmentTarget();
+        this.scene.environment = this.envTarget.texture;
+        this.contextLost = false;
+        this.shadowNeedsInitialRender = true;
+        this.renderer.shadowMap.needsUpdate = true;
+        this.resize();
+        this.onContextStatusChange?.(false);
+      },
+      { signal },
+    );
   }
 
   public async loadModel(
     assets: GlbSceneAssetUrls,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
+    const gen = ++this.loadGeneration;
     const loaded = await loadGlbChristmasTreeAssembly(
       assets,
       this.renderer,
       this.palette,
       onProgress,
     );
+    if (gen !== this.loadGeneration) {
+      loaded.dispose();
+      return;
+    }
     if (this.assembly) {
       this.scene.remove(this.assembly.root);
       this.assembly.dispose();
@@ -396,6 +430,7 @@ export class ChristmasTree3DStage {
 
     try {
       for (const rep of representativeBatch) {
+        if (gen !== this.loadGeneration) return;
         rep.visible = true;
         await this.renderer.compileAsync(this.scene, this.camera);
         await yieldFrame();
@@ -405,6 +440,7 @@ export class ChristmasTree3DStage {
         item.obj.visible = item.prevVisible;
       }
     }
+    if (gen !== this.loadGeneration) return;
 
     // 1. Stagger GPU texture uploads (2 textures per frame) so 4K KTX2 uploads never stall a frame
     const seenTextures = new Set<THREE.Texture>();
@@ -423,21 +459,26 @@ export class ChristmasTree3DStage {
       }
     });
     for (let i = 0; i < texturesToInit.length; i += 2) {
+      if (gen !== this.loadGeneration) return;
       this.renderer.initTexture(texturesToInit[i]!);
       if (texturesToInit[i + 1]) {
         this.renderer.initTexture(texturesToInit[i + 1]!);
       }
       await yieldFrame();
     }
+    if (gen !== this.loadGeneration) return;
 
     // 2. Final catch-all compile (hits cached programs) + warm shadow map & main pass on its own frame
     await this.renderer.compileAsync(this.scene, this.camera);
+    if (gen !== this.loadGeneration) return;
     await yieldFrame();
+    if (gen !== this.loadGeneration) return;
 
     this.bloomPass.enabled = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.composer.render();
     await yieldFrame();
+    if (gen !== this.loadGeneration) return;
 
     this.bloomPass.enabled = prevBloomEnabled;
     this.bloomPass.strength = prevBloomStrength;
@@ -450,7 +491,7 @@ export class ChristmasTree3DStage {
    * gift-box state (after ribbons have finished moving) so neither loading nor first light-up hitches.
    */
   public prewarmBloom(): void {
-    if (this.bloomPrewarmed || this.contextLost || !this.assembly) return;
+    if (!this.bloomSupported || this.bloomPrewarmed || this.contextLost || !this.assembly) return;
     this.bloomPrewarmed = true;
     const prevEnabled = this.bloomPass.enabled;
     const prevStrength = this.bloomPass.strength;
@@ -465,6 +506,7 @@ export class ChristmasTree3DStage {
   public resize(): void {
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
+    this.cachedViewportHeight = height;
     const aspect = width / height;
 
     this.camera.aspect = aspect;
@@ -483,12 +525,11 @@ export class ChristmasTree3DStage {
 
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
-    // Soft glow blur is visually indistinguishable at half resolution while cutting bloom fillrate by 75%
-    const bloomScale = 0.5;
-    this.bloomPass.resolution.set(
-      Math.max(1, Math.round(width * bloomScale)),
-      Math.max(1, Math.round(height * bloomScale)),
-    );
+    // Truly resize UnrealBloomPass internal FBOs to half physical resolution (cuts bloom fillrate & VRAM by 75%)
+    const dpr = this.renderer.getPixelRatio();
+    const bloomW = Math.max(1, Math.round(width * dpr * 0.5));
+    const bloomH = Math.max(1, Math.round(height * dpr * 0.5));
+    this.bloomPass.setSize(bloomW, bloomH);
   }
 
   public resetParticles(): void {
@@ -671,10 +712,15 @@ export class ChristmasTree3DStage {
     this.rimDirLight.intensity = THREE.MathUtils.lerp(0.68, 0.74, night);
     this.scene.environmentIntensity = THREE.MathUtils.lerp(0.42, 0.24, night);
 
-    const bloomActive = state.lightCharge > 0.005 && !this.snowCrystalState.active;
+    // Smoothly attenuate bloom as the snow crystal approaches the lens instead of hard-cutting on frame 0
+    const snowBloomAtten = this.snowCrystalState.active
+      ? Math.max(0, 1 - Math.max(0, (this.snowCrystalState.approach - 0.55) / 0.35))
+      : 1;
+    const effectiveBloomStrength = state.lightCharge * BLOOM_STRENGTH_MAX * snowBloomAtten;
+    const bloomActive = this.bloomSupported && effectiveBloomStrength > 0.0015;
     this.bloomPass.enabled = bloomActive;
     if (bloomActive) {
-      this.bloomPass.strength = state.lightCharge * BLOOM_STRENGTH_MAX;
+      this.bloomPass.strength = effectiveBloomStrength;
     }
 
     // 5. Update 3D Particle System (continuous snow cascade + powder mist + sparkles)
@@ -760,19 +806,26 @@ export class ChristmasTree3DStage {
   }
 
   public dispose(): void {
+    this.loadGeneration++;
     this.controlsAbortController.abort();
     this.assembly?.dispose();
+    this.assembly = null;
     this.palette.dispose();
     this.particles.dispose();
     this.snowCrystal.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
     this.envTarget.dispose();
+    this.keyDirLight.shadow.map?.dispose();
+    this.keyDirLight.dispose();
+    this.bloomPass.dispose();
+    this.outputPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }
 
   private resetViewToHome(): void {
+    this.customCameraFocus = null;
     resetCameraRigToHome(this.cameraRig);
   }
 
@@ -796,6 +849,7 @@ export class ChristmasTree3DStage {
       }
     }
     this.activePointers.clear();
+    this.pinchPointerIds = null;
     this.orbitDragging = false;
     this.orbitPointerId = null;
     this.dragMode = 'orbit';
@@ -806,13 +860,21 @@ export class ChristmasTree3DStage {
     this.syncCanvasCursor();
   }
 
-  private getPinchMetrics(): { distance: number; midX: number; midY: number } | null {
+  private getPinchMetrics(): {
+    ids: readonly [number, number];
+    distance: number;
+    midX: number;
+    midY: number;
+  } | null {
     if (this.activePointers.size < 2) return null;
-    const iter = this.activePointers.values();
-    const p1 = iter.next().value;
-    const p2 = iter.next().value;
-    if (!p1 || !p2) return null;
+    const iter = this.activePointers.entries();
+    const e1 = iter.next().value;
+    const e2 = iter.next().value;
+    if (!e1 || !e2) return null;
+    const [id1, p1] = e1;
+    const [id2, p2] = e2;
     return {
+      ids: [id1, id2],
       distance: Math.hypot(p2.x - p1.x, p2.y - p1.y),
       midX: (p1.x + p2.x) * 0.5,
       midY: (p1.y + p2.y) * 0.5,
@@ -829,7 +891,7 @@ export class ChristmasTree3DStage {
   private applyScreenPan(dx: number, dy: number): void {
     const activeDistance =
       (this.customCameraFocus?.distance ?? this.cameraDistance) * this.cameraRig.currentZoomScale;
-    const viewportHeight = this.renderer.domElement.clientHeight || window.innerHeight;
+    const viewportHeight = Math.max(1, this.cachedViewportHeight);
     this.cameraRig.targetPan = applyScreenPanDelta(this.cameraRig.targetPan, {
       dx,
       dy,
@@ -982,11 +1044,14 @@ export class ChristmasTree3DStage {
         if (this.activePointers.size === 1) {
           if (e.pointerType !== 'mouse') {
             const now = performance.now();
-            if (now - this.lastTapTimeMs < 300) {
+            const tapDist = Math.hypot(e.clientX - this.lastTapX, e.clientY - this.lastTapY);
+            if (now - this.lastTapTimeMs < 300 && tapDist < 40) {
               this.resetViewToHome();
               this.lastTapTimeMs = 0;
             } else {
               this.lastTapTimeMs = now;
+              this.lastTapX = e.clientX;
+              this.lastTapY = e.clientY;
             }
           }
           this.dragMode = resolvePointerDragMode({
@@ -1003,15 +1068,17 @@ export class ChristmasTree3DStage {
           this.orbitPointerId = e.pointerId;
           this.lastOrbitX = e.clientX;
           this.lastOrbitY = e.clientY;
+          this.pinchPointerIds = null;
           this.lastPinchDistance = null;
           this.lastPinchMidX = null;
           this.lastPinchMidY = null;
           this.syncCanvasCursor();
-        } else if (this.activePointers.size === 2) {
+        } else if (this.activePointers.size >= 2) {
           this.orbitDragging = false;
           this.orbitPointerId = null;
           this.lastTapTimeMs = 0;
           const pinch = this.getPinchMetrics();
+          this.pinchPointerIds = pinch?.ids ?? null;
           this.lastPinchDistance = pinch?.distance ?? null;
           this.lastPinchMidX = pinch?.midX ?? null;
           this.lastPinchMidY = pinch?.midY ?? null;
@@ -1035,9 +1102,17 @@ export class ChristmasTree3DStage {
       }
 
       if (this.activePointers.size < 2) {
+        this.pinchPointerIds = null;
         this.lastPinchDistance = null;
         this.lastPinchMidX = null;
         this.lastPinchMidY = null;
+      } else {
+        // Re-baseline pinch anchor whenever the active pair changes (e.g., lifting 1st of 3 fingers)
+        const pinch = this.getPinchMetrics();
+        this.pinchPointerIds = pinch?.ids ?? null;
+        this.lastPinchDistance = pinch?.distance ?? null;
+        this.lastPinchMidX = pinch?.midX ?? null;
+        this.lastPinchMidY = pinch?.midY ?? null;
       }
 
       if (this.activePointers.size === 1) {
@@ -1075,14 +1150,18 @@ export class ChristmasTree3DStage {
       if (this.activePointers.size >= 2) {
         const pinch = this.getPinchMetrics();
         if (pinch) {
-          if (this.lastPinchDistance !== null && pinch.distance > 10) {
+          const samePair =
+            this.pinchPointerIds !== null &&
+            this.pinchPointerIds[0] === pinch.ids[0] &&
+            this.pinchPointerIds[1] === pinch.ids[1];
+          if (samePair && this.lastPinchDistance !== null && pinch.distance > 10) {
             this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
               this.cameraRig.targetZoomScale * (this.lastPinchDistance / pinch.distance),
               MIN_ZOOM_SCALE,
               MAX_ZOOM_SCALE,
             );
           }
-          if (this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
+          if (samePair && this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
             const pdx = pinch.midX - this.lastPinchMidX;
             const pdy = pinch.midY - this.lastPinchMidY;
             this.applyScreenPan(pdx, pdy);
@@ -1090,6 +1169,7 @@ export class ChristmasTree3DStage {
           this.clampTargetPan();
           this.cameraRig.idleSinceOrbitSec = 0;
           this.markOrbitUsed();
+          this.pinchPointerIds = pinch.ids;
           this.lastPinchDistance = pinch.distance;
           this.lastPinchMidX = pinch.midX;
           this.lastPinchMidY = pinch.midY;

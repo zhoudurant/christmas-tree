@@ -739,6 +739,80 @@ describe('HolidaySoundEngine BGM fade state machine (Plan 2A)', () => {
     expect(bgmSrc!.loopEnd).toBeGreaterThanOrEqual(totalSec - 0.061);
     expect(bgmSrc!.loopEnd).toBeLessThanOrEqual(totalSec);
   });
+
+  it('pauses fallbackAudio immediately on setPageHidden(true) even when browser freezes rAF', async () => {
+    (globalThis as Record<string, unknown>).AudioContext = undefined;
+    (globalThis as Record<string, unknown>).webkitAudioContext = undefined;
+    (globalThis as Record<string, unknown>).OfflineAudioContext = undefined;
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false }) as unknown as typeof fetch;
+
+    let paused = true;
+    let lastVolume = 1;
+    class FrozenRafHtmlAudio {
+      public loop = false;
+      public preload = '';
+      public currentTime = 0;
+      public get paused(): boolean {
+        return paused;
+      }
+      public get volume(): number {
+        return lastVolume;
+      }
+      public set volume(v: number) {
+        lastVolume = v;
+      }
+      public setAttribute(): void {}
+      public play(): Promise<void> {
+        paused = false;
+        return Promise.resolve();
+      }
+      public pause(): void {
+        paused = true;
+      }
+    }
+    (globalThis as Record<string, unknown>).Audio = FrozenRafHtmlAudio;
+    // Simulate real background tab: requestAnimationFrame accepts callbacks but NEVER fires them
+    globalThis.requestAnimationFrame = vi.fn(() => 999) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = vi.fn();
+
+    const engine = new HolidaySoundEngine();
+    engine.unlock();
+    await flushMicrotasks();
+    expect(paused).toBe(false);
+
+    engine.setPageHidden(true);
+    expect(paused).toBe(true);
+    expect(lastVolume).toBe(0);
+  });
+
+  it('recovers via live AudioContext decode when OfflineAudioContext fails during concurrent unlock()', async () => {
+    installMockAudioEnv({ initialState: 'running', autoResolveResume: true });
+    const rejectHolder: { fn: ((err: Error) => void) | null } = { fn: null };
+    (globalThis as Record<string, unknown>).OfflineAudioContext = class FailingOfflineCtx {
+      public decodeAudioData(): Promise<AudioBuffer> {
+        return new Promise((_res, rej) => {
+          rejectHolder.fn = rej;
+        });
+      }
+    };
+
+    const engine = new HolidaySoundEngine();
+    engine.preloadBgm();
+    await flushMicrotasks();
+
+    // User unlocks while offline pre-decode is still in flight
+    engine.unlock();
+    await flushMicrotasks();
+    expect(engine.isAudioActive()).toBe(true);
+
+    // Offline decode rejects; engine must automatically retry on the live AudioContext
+    rejectHolder.fn?.(new Error('offline decode failed'));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const loopingSources = mockCtx.bufferSources.filter((s) => s.loop);
+    expect(loopingSources).toHaveLength(1);
+  });
 });
 
 describe('Warm {Bb, C, Eb, F, G} pentatonic bell palette & 1650 Hz lowpass bus (Small Happiness)', () => {
