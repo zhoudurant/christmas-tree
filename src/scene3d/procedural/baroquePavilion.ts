@@ -8,10 +8,12 @@ import {
   createBaroqueScrollMaps,
   createCandyCaneTexture,
   createCheckeredSkirtTexture,
+  createPavilionCarpetMaps,
   createPillarFabricMaps,
   createVelvetNormalMap,
   createVintageGiftWrapMaps,
   createWovenRibbonNormalMap,
+  type VintageGiftVariant,
 } from './proceduralTextures';
 
 export type BaroquePrototypeMode = 'hybrid' | 'b1' | 'b2';
@@ -353,7 +355,8 @@ function buildCandyCaneMesh(
 
 /**
  * Builds a vintage wrapped Christmas gift box with a distinct overhanging lid, subtle shadow seam,
- * crossed grosgrain fabric ribbons, and sculpted top bow (omitted when stacked beneath another box!).
+ * grosgrain fabric ribbons ('cross' or vintage 'double' parallel band), and sculpted top bow
+ * (omitted when stacked beneath another box!).
  */
 function buildWrappedGiftBox(
   w: number,
@@ -364,6 +367,7 @@ function buildWrappedGiftBox(
   seamMat: THREE.Material,
   geometries: THREE.BufferGeometry[],
   hasTopBow = true,
+  ribbonStyle: 'cross' | 'double' = 'cross',
 ): THREE.Group {
   const g = new THREE.Group();
   const lidH = Math.max(0.036, Math.min(0.068, h * 0.24));
@@ -374,10 +378,8 @@ function buildWrappedGiftBox(
   const bodyGeo = new THREE.BoxGeometry(w, bodyH, d);
   const lidGeo = new THREE.BoxGeometry(w + lidOverhang, lidH, d + lidOverhang);
   const seamGeo = new THREE.BoxGeometry(w + lidOverhang * 0.45, 0.005, d + lidOverhang * 0.45);
-  const ribW = Math.max(0.024, Math.min(w, d) * 0.14);
-  const ribXGeo = new THREE.BoxGeometry(w + lidOverhang + 0.005, h + 0.005, ribW);
-  const ribZGeo = new THREE.BoxGeometry(ribW, h + 0.005, d + lidOverhang + 0.005);
-  geometries.push(bodyGeo, lidGeo, seamGeo, ribXGeo, ribZGeo);
+  const ribW = Math.max(0.022, Math.min(w, d) * 0.13);
+  geometries.push(bodyGeo, lidGeo, seamGeo);
 
   const body = new THREE.Mesh(bodyGeo, boxMat);
   body.position.y = bodyH * 0.5;
@@ -391,13 +393,31 @@ function buildWrappedGiftBox(
   lid.position.y = bodyH + lidH * 0.5;
   g.add(lid);
 
-  const rx = new THREE.Mesh(ribXGeo, ribbonMat);
-  rx.position.y = h * 0.5;
-  g.add(rx);
+  if (ribbonStyle === 'double') {
+    const slimW = ribW * 0.66;
+    const ribGeo = new THREE.BoxGeometry(w + lidOverhang + 0.005, h + 0.005, slimW);
+    const crossGeo = new THREE.BoxGeometry(slimW, h + 0.005, d + lidOverhang + 0.005);
+    geometries.push(ribGeo, crossGeo);
+    for (const offset of [-d * 0.14, d * 0.14]) {
+      const rBand = new THREE.Mesh(ribGeo, ribbonMat);
+      rBand.position.set(0, h * 0.5, offset);
+      g.add(rBand);
+    }
+    const rCross = new THREE.Mesh(crossGeo, ribbonMat);
+    rCross.position.y = h * 0.5;
+    g.add(rCross);
+  } else {
+    const ribXGeo = new THREE.BoxGeometry(w + lidOverhang + 0.005, h + 0.005, ribW);
+    const ribZGeo = new THREE.BoxGeometry(ribW, h + 0.005, d + lidOverhang + 0.005);
+    geometries.push(ribXGeo, ribZGeo);
+    const rx = new THREE.Mesh(ribXGeo, ribbonMat);
+    rx.position.y = h * 0.5;
+    g.add(rx);
 
-  const rz = new THREE.Mesh(ribZGeo, ribbonMat);
-  rz.position.y = h * 0.5;
-  g.add(rz);
+    const rz = new THREE.Mesh(ribZGeo, ribbonMat);
+    rz.position.y = h * 0.5;
+    g.add(rz);
+  }
 
   if (hasTopBow) {
     const bowR = Math.min(w, d) * 0.155;
@@ -701,18 +721,27 @@ export function buildBaroquePavilion(
 
   const velvetNormal = createVelvetNormalMap();
   const pillarFabricMaps = createPillarFabricMaps();
-  const giftHarlequinMaps = createVintageGiftWrapMaps('harlequin');
-  const giftCrimsonMaps = createVintageGiftWrapMaps('crimson');
-  const giftKraftGoldMaps = createVintageGiftWrapMaps('kraftGold');
+  const carpetMaps = createPavilionCarpetMaps();
+  const giftVariants: readonly VintageGiftVariant[] = [
+    'harlequin',
+    'crimson',
+    'kraftGold',
+    'pineTartan',
+    'creamSnowflake',
+    'navyStar',
+    'vintageBotanical',
+  ];
+  const giftWrapMaps = Object.fromEntries(
+    giftVariants.map((variant) => [variant, createVintageGiftWrapMaps(variant)]),
+  ) as Record<VintageGiftVariant, ReturnType<typeof createVintageGiftWrapMaps>>;
   const ribbonNormal = createWovenRibbonNormalMap();
   const candyTex = createCandyCaneTexture();
   const skirtTex = createCheckeredSkirtTexture();
   disposables.push(
     velvetNormal,
     pillarFabricMaps,
-    giftHarlequinMaps,
-    giftCrimsonMaps,
-    giftKraftGoldMaps,
+    carpetMaps,
+    ...Object.values(giftWrapMaps),
     ribbonNormal,
     candyTex,
     skirtTex,
@@ -755,34 +784,85 @@ export function buildBaroquePavilion(
     sheenColor: new THREE.Color('#cf5667'),
     envMapIntensity: 0.78,
   });
-  // Distressed vintage holiday gift-wrap paper materials (aged patina, creases, paper grain & worn edges)
-  const giftHarlequinMat = new THREE.MeshStandardMaterial({
-    map: giftHarlequinMaps.colorMap,
-    normalMap: giftHarlequinMaps.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: giftHarlequinMaps.roughnessMap,
+  // Plush tufted European woven wool carpet dedicated to the circular pavilion floor & welcome apron
+  const pavilionCarpetMat = new THREE.MeshPhysicalMaterial({
+    map: carpetMaps.colorMap,
+    normalMap: carpetMaps.normalMap,
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughnessMap: carpetMaps.roughnessMap,
     roughness: 1.0,
-    metalness: 0.03,
-    envMapIntensity: 0.70,
+    metalness: 0.02,
+    sheen: 0.94,
+    sheenRoughness: 0.62,
+    sheenColor: new THREE.Color('#c24a5b'),
+    envMapIntensity: 0.68,
   });
-  const giftCrimsonMat = new THREE.MeshStandardMaterial({
-    map: giftCrimsonMaps.colorMap,
-    normalMap: giftCrimsonMaps.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: giftCrimsonMaps.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.06,
-    envMapIntensity: 0.75,
-  });
-  const giftKraftGoldMat = new THREE.MeshStandardMaterial({
-    map: giftKraftGoldMaps.colorMap,
-    normalMap: giftKraftGoldMaps.normalMap,
-    normalScale: new THREE.Vector2(1.20, 1.20),
-    roughnessMap: giftKraftGoldMaps.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.14,
-    envMapIntensity: 0.82,
-  });
+  // 7 distressed vintage holiday gift-wrap paper materials (aged patina, creases, paper grain & worn edges)
+  const giftMats: Record<VintageGiftVariant, THREE.MeshStandardMaterial> = {
+    harlequin: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.harlequin.colorMap,
+      normalMap: giftWrapMaps.harlequin.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: giftWrapMaps.harlequin.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+      envMapIntensity: 0.70,
+    }),
+    crimson: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.crimson.colorMap,
+      normalMap: giftWrapMaps.crimson.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: giftWrapMaps.crimson.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.06,
+      envMapIntensity: 0.75,
+    }),
+    kraftGold: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.kraftGold.colorMap,
+      normalMap: giftWrapMaps.kraftGold.normalMap,
+      normalScale: new THREE.Vector2(1.20, 1.20),
+      roughnessMap: giftWrapMaps.kraftGold.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.14,
+      envMapIntensity: 0.82,
+    }),
+    pineTartan: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.pineTartan.colorMap,
+      normalMap: giftWrapMaps.pineTartan.normalMap,
+      normalScale: new THREE.Vector2(1.18, 1.18),
+      roughnessMap: giftWrapMaps.pineTartan.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+      envMapIntensity: 0.72,
+    }),
+    creamSnowflake: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.creamSnowflake.colorMap,
+      normalMap: giftWrapMaps.creamSnowflake.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: giftWrapMaps.creamSnowflake.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.03,
+      envMapIntensity: 0.70,
+    }),
+    navyStar: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.navyStar.colorMap,
+      normalMap: giftWrapMaps.navyStar.normalMap,
+      normalScale: new THREE.Vector2(1.18, 1.18),
+      roughnessMap: giftWrapMaps.navyStar.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.09,
+      envMapIntensity: 0.78,
+    }),
+    vintageBotanical: new THREE.MeshStandardMaterial({
+      map: giftWrapMaps.vintageBotanical.colorMap,
+      normalMap: giftWrapMaps.vintageBotanical.normalMap,
+      normalScale: new THREE.Vector2(1.18, 1.18),
+      roughnessMap: giftWrapMaps.vintageBotanical.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.72,
+    }),
+  };
   const giftLidSeamMat = new THREE.MeshStandardMaterial({
     color: '#241410',
     roughness: 0.94,
@@ -809,6 +889,17 @@ export function buildBaroquePavilion(
     sheenRoughness: 0.52,
     sheenColor: new THREE.Color('#c84452'),
     envMapIntensity: 0.82,
+  });
+  const vintageGreenRibbonMat = new THREE.MeshPhysicalMaterial({
+    color: '#1e4a33',
+    normalMap: ribbonNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.56,
+    metalness: 0.08,
+    sheen: 0.85,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color('#4a8a66'),
+    envMapIntensity: 0.80,
   });
   const curtainMat = new THREE.MeshPhysicalMaterial({
     color: '#570914',
@@ -878,17 +969,18 @@ export function buildBaroquePavilion(
     metalness: 0.1,
   });
 
+  const allGiftMats = Object.values(giftMats);
   materials.push(
     brushedGoldMat,
     brightGoldMat,
     burgundyVelvetMat,
     pillarFabricMat,
-    giftHarlequinMat,
-    giftCrimsonMat,
-    giftKraftGoldMat,
+    pavilionCarpetMat,
+    ...allGiftMats,
     giftLidSeamMat,
     vintageGoldRibbonMat,
     vintageRedRibbonMat,
+    vintageGreenRibbonMat,
     curtainMat,
     candyMat,
     skirtMat,
@@ -901,17 +993,18 @@ export function buildBaroquePavilion(
     pavilionBulbMat,
   );
 
+  const giftMatSet = new Set<THREE.Material>(allGiftMats);
   for (const [idx, m] of [
     brushedGoldMat,
     brightGoldMat,
     burgundyVelvetMat,
     pillarFabricMat,
-    giftHarlequinMat,
-    giftCrimsonMat,
-    giftKraftGoldMat,
+    pavilionCarpetMat,
+    ...allGiftMats,
     giftLidSeamMat,
     vintageGoldRibbonMat,
     vintageRedRibbonMat,
+    vintageGreenRibbonMat,
     curtainMat,
     candyMat,
     skirtMat,
@@ -925,20 +1018,20 @@ export function buildBaroquePavilion(
     const isShelteredInterior =
       m === curtainMat ||
       m === pillarFabricMat ||
-      m === giftHarlequinMat ||
-      m === giftCrimsonMat ||
-      m === giftKraftGoldMat ||
+      m === pavilionCarpetMat ||
+      giftMatSet.has(m) ||
       m === giftLidSeamMat ||
       m === vintageGoldRibbonMat ||
       m === vintageRedRibbonMat ||
+      m === vintageGreenRibbonMat ||
       m === bearFurMat ||
       m === bearMuzzleMat ||
       m === bearDarkMat;
     patchGlbMaterialWithHolidayEffects(m, uniforms, {
       enableSnow: true,
       enableTextureLights: false,
-      snowStrength: isShelteredInterior ? 0.16 : 0.82,
-      cacheKey: `proc-pavilion-mat-${idx}-v4`,
+      snowStrength: m === pavilionCarpetMat ? 0.24 : isShelteredInterior ? 0.16 : 0.82,
+      cacheKey: `proc-pavilion-mat-${idx}-v5`,
       materialRole: 'ornament',
     });
   }
@@ -1016,7 +1109,7 @@ export function buildBaroquePavilion(
     canopyGoldRingInnerGeo,
   );
 
-  const pavFloor = new THREE.Mesh(pavFloorGeo, burgundyVelvetMat);
+  const pavFloor = new THREE.Mesh(pavFloorGeo, pavilionCarpetMat);
   pavFloor.position.y = 0.022;
   pavCenter.add(pavFloor);
 
@@ -1120,7 +1213,7 @@ export function buildBaroquePavilion(
   frontStepTrim.position.set(0, 0.012, 1.02);
   pavCenter.add(frontStepTrim);
 
-  const frontStep = new THREE.Mesh(frontStepGeo, burgundyVelvetMat);
+  const frontStep = new THREE.Mesh(frontStepGeo, pavilionCarpetMat);
   frontStep.position.set(0, 0.032, 1.02);
   pavCenter.add(frontStep);
 
@@ -1218,11 +1311,12 @@ export function buildBaroquePavilion(
     0.20,
     0.20,
     0.20,
-    giftHarlequinMat,
+    giftMats.harlequin,
     vintageGoldRibbonMat,
     giftLidSeamMat,
     geometries,
     false,
+    'cross',
   );
   archBoxBig.position.set(-0.62, 0.044, 0.80);
   archBoxBig.rotation.y = 0.24;
@@ -1233,11 +1327,12 @@ export function buildBaroquePavilion(
     0.14,
     0.13,
     0.14,
-    giftCrimsonMat,
-    vintageGoldRibbonMat,
+    giftMats.pineTartan,
+    vintageRedRibbonMat,
     giftLidSeamMat,
     geometries,
     true,
+    'cross',
   );
   archBoxSmall.position.set(-0.62, 0.244, 0.80);
   archBoxSmall.rotation.y = -0.18;
@@ -1264,29 +1359,155 @@ export function buildBaroquePavilion(
   }
 
   // =========================================================================
-  // 3. HOLLOW COLONNADE CHRISTMAS GIFT VAULT (COLLISION-VERIFIED AGAINST EVERY PILLAR & STAGE!)
+  // 3. HOLLOW COLONNADE CHRISTMAS GIFT VAULT (7 VINTAGE WRAPS × 3 RIBBONS — ZERO ADJACENT REPEATS!)
   // =========================================================================
+  type RibbonKind = 'gold' | 'red' | 'green';
+  const ribbonMatMap: Record<RibbonKind, THREE.Material> = {
+    gold: vintageGoldRibbonMat,
+    red: vintageRedRibbonMat,
+    green: vintageGreenRibbonMat,
+  };
   const giftPlacements: ReadonlyArray<{
     readonly deg: number;
     readonly r: number;
     readonly w: number;
     readonly h: number;
     readonly d: number;
-    readonly style: 'check' | 'velvet' | 'gold';
+    readonly style: VintageGiftVariant;
+    readonly ribbon: RibbonKind;
+    readonly ribbonStyle: 'cross' | 'double';
     readonly rotY: number;
-    readonly stackTop?: boolean;
+    readonly stackTop?: {
+      readonly style: VintageGiftVariant;
+      readonly ribbon: RibbonKind;
+      readonly ribbonStyle: 'cross' | 'double';
+    };
   }> = [
-    { deg: -158, r: 0.82, w: 0.30, h: 0.28, d: 0.28, style: 'check', rotY: 0.35, stackTop: true },
-    { deg: -128, r: 1.04, w: 0.26, h: 0.22, d: 0.26, style: 'velvet', rotY: 0.8 },
-    { deg: -102, r: 0.82, w: 0.28, h: 0.34, d: 0.26, style: 'gold', rotY: 0.2, stackTop: true },
-    { deg: -74, r: 1.06, w: 0.24, h: 0.20, d: 0.24, style: 'check', rotY: 0.6 },
-    { deg: 58, r: 0.88, w: 0.24, h: 0.22, d: 0.22, style: 'check', rotY: -0.35 },
-    { deg: 82, r: 1.06, w: 0.28, h: 0.30, d: 0.26, style: 'velvet', rotY: 0.45, stackTop: true },
-    { deg: 112, r: 0.82, w: 0.28, h: 0.26, d: 0.28, style: 'gold', rotY: -0.25 },
-    { deg: 142, r: 1.02, w: 0.30, h: 0.32, d: 0.28, style: 'check', rotY: 0.55, stackTop: true },
-    { deg: 170, r: 0.82, w: 0.26, h: 0.24, d: 0.24, style: 'velvet', rotY: 0.1 },
-    { deg: 192, r: 1.12, w: 0.24, h: 0.20, d: 0.24, style: 'gold', rotY: 0.9 },
-    { deg: -144, r: 1.18, w: 0.22, h: 0.18, d: 0.22, style: 'velvet', rotY: -0.4 },
+    {
+      deg: -158,
+      r: 0.82,
+      w: 0.30,
+      h: 0.28,
+      d: 0.28,
+      style: 'pineTartan',
+      ribbon: 'gold',
+      ribbonStyle: 'double',
+      rotY: 0.35,
+      stackTop: { style: 'creamSnowflake', ribbon: 'red', ribbonStyle: 'cross' },
+    },
+    {
+      deg: -128,
+      r: 1.04,
+      w: 0.26,
+      h: 0.22,
+      d: 0.26,
+      style: 'navyStar',
+      ribbon: 'gold',
+      ribbonStyle: 'cross',
+      rotY: 0.8,
+    },
+    {
+      deg: -102,
+      r: 0.82,
+      w: 0.28,
+      h: 0.34,
+      d: 0.26,
+      style: 'kraftGold',
+      ribbon: 'red',
+      ribbonStyle: 'double',
+      rotY: 0.2,
+      stackTop: { style: 'harlequin', ribbon: 'gold', ribbonStyle: 'cross' },
+    },
+    {
+      deg: -74,
+      r: 1.06,
+      w: 0.24,
+      h: 0.20,
+      d: 0.24,
+      style: 'vintageBotanical',
+      ribbon: 'green',
+      ribbonStyle: 'cross',
+      rotY: 0.6,
+    },
+    {
+      deg: 58,
+      r: 0.88,
+      w: 0.24,
+      h: 0.22,
+      d: 0.22,
+      style: 'creamSnowflake',
+      ribbon: 'red',
+      ribbonStyle: 'cross',
+      rotY: -0.35,
+    },
+    {
+      deg: 82,
+      r: 1.06,
+      w: 0.28,
+      h: 0.30,
+      d: 0.26,
+      style: 'crimson',
+      ribbon: 'gold',
+      ribbonStyle: 'double',
+      rotY: 0.45,
+      stackTop: { style: 'pineTartan', ribbon: 'gold', ribbonStyle: 'cross' },
+    },
+    {
+      deg: 112,
+      r: 0.82,
+      w: 0.28,
+      h: 0.26,
+      d: 0.28,
+      style: 'navyStar',
+      ribbon: 'gold',
+      ribbonStyle: 'cross',
+      rotY: -0.25,
+    },
+    {
+      deg: 142,
+      r: 1.02,
+      w: 0.30,
+      h: 0.32,
+      d: 0.28,
+      style: 'harlequin',
+      ribbon: 'green',
+      ribbonStyle: 'double',
+      rotY: 0.55,
+      stackTop: { style: 'vintageBotanical', ribbon: 'gold', ribbonStyle: 'cross' },
+    },
+    {
+      deg: 170,
+      r: 0.82,
+      w: 0.26,
+      h: 0.24,
+      d: 0.24,
+      style: 'kraftGold',
+      ribbon: 'green',
+      ribbonStyle: 'cross',
+      rotY: 0.1,
+    },
+    {
+      deg: 192,
+      r: 1.12,
+      w: 0.24,
+      h: 0.20,
+      d: 0.24,
+      style: 'creamSnowflake',
+      ribbon: 'gold',
+      ribbonStyle: 'cross',
+      rotY: 0.9,
+    },
+    {
+      deg: -144,
+      r: 1.18,
+      w: 0.22,
+      h: 0.18,
+      d: 0.22,
+      style: 'crimson',
+      ribbon: 'gold',
+      ribbonStyle: 'cross',
+      rotY: -0.4,
+    },
   ];
 
   for (const gp of giftPlacements) {
@@ -1297,17 +1518,16 @@ export function buildBaroquePavilion(
     if (!canPlaceFloorDisc(gx, gz, footR)) continue;
     floorDiscs.push({ x: gx, z: gz, r: footR });
 
-    const boxMat = gp.style === 'check' ? giftHarlequinMat : gp.style === 'velvet' ? giftCrimsonMat : giftKraftGoldMat;
-    const ribMat = gp.style === 'gold' ? vintageRedRibbonMat : vintageGoldRibbonMat;
     const box = buildWrappedGiftBox(
       gp.w,
       gp.h,
       gp.d,
-      boxMat,
-      ribMat,
+      giftMats[gp.style],
+      ribbonMatMap[gp.ribbon],
       giftLidSeamMat,
       geometries,
       !gp.stackTop,
+      gp.ribbonStyle,
     );
     box.position.set(gx, 0.044, gz);
     box.rotation.y = gp.rotY;
@@ -1318,11 +1538,12 @@ export function buildBaroquePavilion(
         gp.w * 0.62,
         gp.h * 0.58,
         gp.d * 0.62,
-        gp.style === 'check' ? giftCrimsonMat : giftHarlequinMat,
-        vintageGoldRibbonMat,
+        giftMats[gp.stackTop.style],
+        ribbonMatMap[gp.stackTop.ribbon],
         giftLidSeamMat,
         geometries,
         true,
+        gp.stackTop.ribbonStyle,
       );
       topBox.position.set(gx, 0.044 + gp.h, gz);
       topBox.rotation.y = gp.rotY + 0.55;
@@ -1518,9 +1739,7 @@ export function buildBaroquePavilion(
     miniSpruceCoreMat,
     burgundyVelvetMat,
     pillarFabricMat,
-    giftHarlequinMat,
-    giftCrimsonMat,
-    giftKraftGoldMat,
+    ...allGiftMats,
   ]);
   mergeStaticHierarchyByMaterial(staticRoot, group, geometries, depthMaterial, shadowCastingMats);
 

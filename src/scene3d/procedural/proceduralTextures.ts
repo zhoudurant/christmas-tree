@@ -682,7 +682,172 @@ export function createPillarFabricMaps(): PillarFabricTextureSet {
   };
 }
 
-export type VintageGiftVariant = 'harlequin' | 'crimson' | 'kraftGold';
+export type VintageGiftVariant =
+  | 'harlequin'
+  | 'crimson'
+  | 'kraftGold'
+  | 'pineTartan'
+  | 'creamSnowflake'
+  | 'navyStar'
+  | 'vintageBotanical';
+
+export interface PavilionCarpetTextureSet {
+  readonly colorMap: THREE.CanvasTexture;
+  readonly normalMap: THREE.DataTexture;
+  readonly roughnessMap: THREE.CanvasTexture;
+  dispose(): void;
+}
+
+/**
+ * Generates seamless 512x512 plush tufted burgundy woven carpet PBR maps
+ * (dense woven loop yarns + subtle tone-on-tone vintage European damask weave + fine muted gold fleck)
+ * so the pavilion floor and curved welcome apron feel like rich tactile textile rather than flat plastic.
+ */
+export function createPavilionCarpetMaps(): PavilionCarpetTextureSet {
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cctx = colorCanvas.getContext('2d')!;
+
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+  const hctx = heightCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rctx = roughCanvas.getContext('2d')!;
+
+  const cImg = cctx.createImageData(size, size);
+  const hImg = hctx.createImageData(size, size);
+  const rImg = rctx.createImageData(size, size);
+  const cData = cImg.data;
+  const hData = hImg.data;
+  const rData = rImg.data;
+
+  const hash2 = (ix: number, iy: number): number => {
+    let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + 61907;
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+  const periodicNoise = (x: number, y: number, period: number): number => {
+    const px = ((x % period) + period) % period;
+    const py = ((y % period) + period) % period;
+    const ix = Math.floor(px);
+    const iy = Math.floor(py);
+    const fx = px - ix;
+    const fy = py - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const ix1 = (ix + 1) % period;
+    const iy1 = (iy + 1) % period;
+    const a = hash2(ix, iy);
+    const b = hash2(ix1, iy);
+    const c = hash2(ix, iy1);
+    const d = hash2(ix1, iy1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = (y * size + x) * 4;
+
+      // 1. Dense tufted woven carpet loops (coarser & softer than pillar fabric)
+      const knotU = u * 96 * Math.PI * 2;
+      const knotV = v * 96 * Math.PI * 2;
+      const basket = 0.5 + 0.5 * Math.sin(knotU) * Math.sin(knotV);
+      const loopPile =
+        0.52 * periodicNoise(u * 64, v * 64, 64) +
+        0.30 * periodicNoise(u * 128 + 2.7, v * 128 + 5.1, 128) +
+        0.18 * hash2(x, y);
+
+      // 2. Soft brushed pile directionality (subtle realistic foot-traffic sheen mottling)
+      const pileBrush =
+        0.60 * periodicNoise(u * 5, v * 5, 5) +
+        0.40 * periodicNoise(u * 11 + 4.3, v * 11 + 1.2, 11);
+
+      // 3. Restrained tone-on-tone European carpet medallion trellis
+      const tileU = ((u * 2.0) % 1 + 1) % 1 - 0.5;
+      const tileV = ((v * 2.0) % 1 + 1) % 1 - 0.5;
+      const rTile = Math.hypot(tileU, tileV);
+      const ang = Math.atan2(tileV, tileU);
+      const petalR = 0.28 + 0.055 * Math.cos(ang * 8);
+      const medallionRing = Math.exp(-Math.pow((rTile - petalR) * 26, 2));
+      const innerStar = Math.exp(-Math.pow((rTile - (0.11 + 0.03 * Math.cos(ang * 4))) * 30, 2));
+      const cornerLattice = Math.exp(-Math.pow((Math.abs(tileU) + Math.abs(tileV) - 0.66) * 24, 2));
+      const motif = Math.min(1, medallionRing * 0.85 + innerStar * 0.7 + cornerLattice * 0.75);
+      // Tiny muted antique-gold woven highlights on the motif peaks
+      const goldThread = Math.max(0, medallionRing - 0.55) * 1.4;
+
+      const shade = 0.78 + (pileBrush - 0.5) * 0.22 + (basket - 0.5) * 0.14;
+      const tuftLift = (loopPile - 0.5) * 24 + motif * 16;
+
+      const r = Math.max(36, Math.min(168, Math.round(98 * shade + tuftLift + goldThread * 38)));
+      const g = Math.max(10, Math.min(72, Math.round(18 * shade + tuftLift * 0.34 + goldThread * 28)));
+      const b = Math.max(15, Math.min(68, Math.round(25 * shade + tuftLift * 0.38 + goldThread * 8)));
+
+      cData[idx] = r;
+      cData[idx + 1] = g;
+      cData[idx + 2] = b;
+      cData[idx + 3] = 255;
+
+      const hVal = Math.max(
+        0,
+        Math.min(
+          255,
+          Math.round(122 + (loopPile - 0.5) * 98 + (basket - 0.5) * 44 + motif * 28 + (pileBrush - 0.5) * 18),
+        ),
+      );
+      hData[idx] = hVal;
+      hData[idx + 1] = hVal;
+      hData[idx + 2] = hVal;
+      hData[idx + 3] = 255;
+
+      // Plush ultra-matte woven wool carpet roughness (0.90..0.97)
+      const rVal = Math.max(210, Math.min(252, Math.round(240 - goldThread * 36 - (loopPile - 0.5) * 16)));
+      rData[idx] = rVal;
+      rData[idx + 1] = rVal;
+      rData[idx + 2] = rVal;
+      rData[idx + 3] = 255;
+    }
+  }
+
+  cctx.putImageData(cImg, 0, 0);
+  hctx.putImageData(hImg, 0, 0);
+  rctx.putImageData(rImg, 0, 0);
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas);
+  colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.wrapS = THREE.RepeatWrapping;
+  colorMap.wrapT = THREE.RepeatWrapping;
+  colorMap.repeat.set(5, 5);
+  colorMap.anisotropy = 4;
+
+  const normalMap = heightCanvasToNormalTexture(heightCanvas, 3.8, THREE.RepeatWrapping);
+  normalMap.repeat.set(5, 5);
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(5, 5);
+  roughnessMap.anisotropy = 4;
+
+  return {
+    colorMap,
+    normalMap,
+    roughnessMap,
+    dispose() {
+      colorMap.dispose();
+      normalMap.dispose();
+      roughnessMap.dispose();
+    },
+  };
+}
 
 export interface VintageGiftWrapTextureSet {
   readonly colorMap: THREE.CanvasTexture;
@@ -712,7 +877,16 @@ export function createVintageGiftWrapMaps(variant: VintageGiftVariant): VintageG
   roughCanvas.height = size;
   const rctx = roughCanvas.getContext('2d')!;
 
-  const seed = variant === 'harlequin' ? 30491 : variant === 'crimson' ? 50773 : 81209;
+  const seedMap: Record<VintageGiftVariant, number> = {
+    harlequin: 30491,
+    crimson: 50773,
+    kraftGold: 81209,
+    pineTartan: 61823,
+    creamSnowflake: 72911,
+    navyStar: 93407,
+    vintageBotanical: 45197,
+  };
+  const seed = seedMap[variant];
   const rng = createRng(seed);
 
   // 1. Base antique paper pattern painted in 2D canvas
@@ -798,7 +972,7 @@ export function createVintageGiftWrapMaps(variant: VintageGiftVariant): VintageG
       rctx.arc(sx, sy, sr * 0.7, 0, Math.PI * 2);
       rctx.fill();
     }
-  } else {
+  } else if (variant === 'kraftGold') {
     // Vintage aged kraft-gold heritage paper with muted antique bronze broad stripes & worn gilt dust
     const grad = cctx.createLinearGradient(0, 0, size, size);
     grad.addColorStop(0, '#b3905e');
@@ -834,6 +1008,233 @@ export function createVintageGiftWrapMaps(variant: VintageGiftVariant): VintageG
         rctx.beginPath();
         rctx.arc(x, y, 5.5, 0, Math.PI * 2);
         rctx.fill();
+      }
+    }
+  } else if (variant === 'pineTartan') {
+    // Classic heritage Christmas Scottish Tartan plaid (deep forest spruce + muted crimson + antique gold overchecks)
+    cctx.fillStyle = '#203f2d';
+    cctx.fillRect(0, 0, size, size);
+    rctx.fillStyle = 'rgb(228,228,228)';
+    rctx.fillRect(0, 0, size, size);
+    hctx.fillStyle = 'rgb(126,126,126)';
+    hctx.fillRect(0, 0, size, size);
+
+    const step = 128;
+    for (let p = 0; p < size; p += step) {
+      // Broad muted navy/forest twill bands
+      cctx.fillStyle = 'rgba(14, 26, 22, 0.38)';
+      cctx.fillRect(p + 14, 0, 36, size);
+      cctx.fillRect(0, p + 14, size, 36);
+
+      // Heritage burgundy tartan stripes
+      cctx.fillStyle = 'rgba(136, 28, 36, 0.56)';
+      cctx.fillRect(p + 64, 0, 28, size);
+      cctx.fillRect(0, p + 64, size, 28);
+
+      cctx.fillStyle = 'rgba(136, 28, 36, 0.36)';
+      cctx.fillRect(p + 98, 0, 8, size);
+      cctx.fillRect(0, p + 98, size, 8);
+
+      // Aged champagne-gold thin overcheck threads
+      cctx.fillStyle = 'rgba(206, 172, 102, 0.55)';
+      cctx.fillRect(p + 76, 0, 3, size);
+      cctx.fillRect(0, p + 76, size, 3);
+      cctx.fillStyle = 'rgba(220, 206, 174, 0.30)';
+      cctx.fillRect(p + 30, 0, 2, size);
+      cctx.fillRect(0, p + 30, size, 2);
+
+      // Subtle fabric-plaid ridge embossing
+      hctx.fillStyle = 'rgb(142,142,142)';
+      hctx.fillRect(p + 76, 0, 3, size);
+      hctx.fillRect(0, p + 76, size, 3);
+    }
+  } else if (variant === 'creamSnowflake') {
+    // Aged cream parchment paper block-printed with vintage spruce-green & crimson snowflakes + holly dots
+    const grad = cctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#e6dac4');
+    grad.addColorStop(0.5, '#dcd0b8');
+    grad.addColorStop(1, '#cfc0a3');
+    cctx.fillStyle = grad;
+    cctx.fillRect(0, 0, size, size);
+    rctx.fillStyle = 'rgb(228,228,228)';
+    rctx.fillRect(0, 0, size, size);
+    hctx.fillStyle = 'rgb(128,128,128)';
+    hctx.fillRect(0, 0, size, size);
+
+    const drawVintageFlake = (cx: number, cy: number, rad: number, color: string): void => {
+      cctx.save();
+      cctx.translate(cx, cy);
+      cctx.strokeStyle = color;
+      cctx.lineCap = 'round';
+      cctx.lineWidth = 2.6;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const ex = Math.cos(a) * rad;
+        const ey = Math.sin(a) * rad;
+        cctx.beginPath();
+        cctx.moveTo(0, 0);
+        cctx.lineTo(ex, ey);
+        const mx = Math.cos(a) * rad * 0.58;
+        const my = Math.sin(a) * rad * 0.58;
+        const bLen = rad * 0.34;
+        cctx.moveTo(mx, my);
+        cctx.lineTo(mx + Math.cos(a + 0.65) * bLen, my + Math.sin(a + 0.65) * bLen);
+        cctx.moveTo(mx, my);
+        cctx.lineTo(mx + Math.cos(a - 0.65) * bLen, my + Math.sin(a - 0.65) * bLen);
+        cctx.stroke();
+      }
+      cctx.restore();
+
+      hctx.fillStyle = 'rgb(144,144,144)';
+      hctx.beginPath();
+      hctx.arc(cx, cy, rad * 0.4, 0, Math.PI * 2);
+      hctx.fill();
+    };
+
+    const grid = 4;
+    const step = size / grid;
+    for (let gy = 0; gy < grid; gy++) {
+      for (let gx = 0; gx < grid; gx++) {
+        const cx = (gx + 0.5) * step + (gy % 2 === 0 ? -8 : 8);
+        const cy = (gy + 0.5) * step;
+        const isRed = (gx + gy) % 2 === 0;
+        drawVintageFlake(cx, cy, 24 + (rng() - 0.5) * 6, isRed ? 'rgba(136, 32, 38, 0.78)' : 'rgba(34, 72, 50, 0.78)');
+
+        // Tiny antique gold berry dots between snowflakes
+        cctx.fillStyle = 'rgba(176, 138, 72, 0.65)';
+        cctx.beginPath();
+        cctx.arc(gx * step + 16, gy * step + 16, 3.6, 0, Math.PI * 2);
+        cctx.fill();
+      }
+    }
+  } else if (variant === 'navyStar') {
+    // Vintage midnight-blue celestial Christmas wrap with tarnished gold 4-point compass stars & moons
+    const grad = cctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#223350');
+    grad.addColorStop(0.55, '#19273f');
+    grad.addColorStop(1, '#131e32');
+    cctx.fillStyle = grad;
+    cctx.fillRect(0, 0, size, size);
+    rctx.fillStyle = 'rgb(224,224,224)';
+    rctx.fillRect(0, 0, size, size);
+    hctx.fillStyle = 'rgb(126,126,126)';
+    hctx.fillRect(0, 0, size, size);
+
+    const drawCompassStar = (cx: number, cy: number, rOut: number, rIn: number): void => {
+      cctx.fillStyle = 'rgba(218, 184, 114, 0.80)';
+      cctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const r = i % 2 === 0 ? rOut : rIn;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) cctx.moveTo(px, py);
+        else cctx.lineTo(px, py);
+      }
+      cctx.closePath();
+      cctx.fill();
+
+      rctx.fillStyle = 'rgb(112,112,112)';
+      rctx.beginPath();
+      rctx.arc(cx, cy, rOut * 0.65, 0, Math.PI * 2);
+      rctx.fill();
+      hctx.fillStyle = 'rgb(154,154,154)';
+      hctx.beginPath();
+      hctx.arc(cx, cy, rOut * 0.5, 0, Math.PI * 2);
+      hctx.fill();
+    };
+
+    const step = 128;
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        const cx = (gx + 0.5) * step + (gy % 2 === 0 ? -12 : 12);
+        const cy = (gy + 0.5) * step;
+        drawCompassStar(cx, cy, 20 + (rng() - 0.5) * 6, 4.5);
+        // Scattered smaller celestial specks
+        for (let k = 0; k < 4; k++) {
+          const dx = cx + (rng() - 0.5) * 84;
+          const dy = cy + (rng() - 0.5) * 84;
+          cctx.fillStyle = `rgba(224, 196, 134, ${(0.28 + rng() * 0.42).toFixed(2)})`;
+          cctx.beginPath();
+          cctx.arc(dx, dy, 1.8 + rng() * 2.4, 0, Math.PI * 2);
+          cctx.fill();
+        }
+      }
+    }
+  } else {
+    // vintageBotanical: warm antique brick-brown/terracotta paper with hand-printed holly leaves & berries
+    const grad = cctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#7c3428');
+    grad.addColorStop(0.5, '#68281f');
+    grad.addColorStop(1, '#541e18');
+    cctx.fillStyle = grad;
+    cctx.fillRect(0, 0, size, size);
+    rctx.fillStyle = 'rgb(226,226,226)';
+    rctx.fillRect(0, 0, size, size);
+    hctx.fillStyle = 'rgb(126,126,126)';
+    hctx.fillRect(0, 0, size, size);
+
+    // Subtle vintage diagonal diamond filigree backdrop
+    cctx.strokeStyle = 'rgba(210, 176, 120, 0.16)';
+    cctx.lineWidth = 1.8;
+    for (let k = -size; k < size * 2; k += 64) {
+      cctx.beginPath();
+      cctx.moveTo(k, 0);
+      cctx.lineTo(k + size, size);
+      cctx.moveTo(k, size);
+      cctx.lineTo(k + size, 0);
+      cctx.stroke();
+    }
+
+    // Hand-stamped holly leaf sprigs + 3 vintage cream-red berries
+    const step = 128;
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        const cx = (gx + 0.5) * step + (gy % 2 === 0 ? -10 : 10);
+        const cy = (gy + 0.5) * step;
+        const rot = (rng() - 0.5) * 0.8 + (gx + gy) * 0.55;
+        cctx.save();
+        cctx.translate(cx, cy);
+        cctx.rotate(rot);
+
+        for (const leafAng of [-0.65, 0.65, Math.PI]) {
+          cctx.save();
+          cctx.rotate(leafAng);
+          cctx.fillStyle = 'rgba(34, 72, 46, 0.86)';
+          cctx.beginPath();
+          cctx.moveTo(0, 0);
+          cctx.quadraticCurveTo(16, -12, 32, 0);
+          cctx.quadraticCurveTo(16, 12, 0, 0);
+          cctx.fill();
+          cctx.strokeStyle = 'rgba(184, 158, 102, 0.45)';
+          cctx.lineWidth = 1.2;
+          cctx.beginPath();
+          cctx.moveTo(2, 0);
+          cctx.lineTo(27, 0);
+          cctx.stroke();
+          cctx.restore();
+        }
+        // 3 cluster berries
+        for (const [bx, by] of [
+          [-4, -3],
+          [4, -3],
+          [0, 4],
+        ] as const) {
+          cctx.fillStyle = '#c43b3b';
+          cctx.beginPath();
+          cctx.arc(bx, by, 4.4, 0, Math.PI * 2);
+          cctx.fill();
+          cctx.fillStyle = 'rgba(244, 224, 194, 0.55)';
+          cctx.beginPath();
+          cctx.arc(bx - 1.2, by - 1.2, 1.4, 0, Math.PI * 2);
+          cctx.fill();
+        }
+        cctx.restore();
+
+        hctx.fillStyle = 'rgb(144,144,144)';
+        hctx.beginPath();
+        hctx.arc(cx, cy, 18, 0, Math.PI * 2);
+        hctx.fill();
       }
     }
   }
