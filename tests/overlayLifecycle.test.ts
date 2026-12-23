@@ -17,6 +17,8 @@ describe('URL inspection parameter validation', () => {
       treeMode: 'glb',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
+      archBearMode: 'glb',
+      archBearFurMode: 'f2',
     });
     expect(parseInspectionUrlParams('?angle=&focus=unknown&tier=invalid')).toEqual({
       tierOverride: null,
@@ -26,6 +28,8 @@ describe('URL inspection parameter validation', () => {
       treeMode: 'glb',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
+      archBearMode: 'glb',
+      archBearFurMode: 'f2',
     });
     expect(parseInspectionUrlParams('?angle=NaN')).toMatchObject({
       angleDeg: null,
@@ -42,8 +46,14 @@ describe('URL inspection parameter validation', () => {
       treeMode: 'glb',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
+      archBearMode: 'glb',
+      archBearFurMode: 'f2',
     });
-    expect(parseInspectionUrlParams('?focus=arch-bear&tier=desktop&tree=procedural&foliage=a2&baroque=b2')).toEqual({
+    expect(
+      parseInspectionUrlParams(
+        '?focus=arch-bear&tier=desktop&tree=procedural&foliage=a2&baroque=b2&archBear=procedural&bearFur=f1',
+      ),
+    ).toEqual({
       tierOverride: 'desktop',
       angleDeg: null,
       focusPreset: 'arch-bear',
@@ -51,11 +61,15 @@ describe('URL inspection parameter validation', () => {
       treeMode: 'procedural',
       foliageVariant: 'a2',
       baroqueVariant: 'b2',
+      archBearMode: 'procedural',
+      archBearFurMode: 'f1',
     });
     expect(parseInspectionUrlParams('?tree=procedural')).toMatchObject({
       treeMode: 'procedural',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
+      archBearMode: 'glb',
+      archBearFurMode: 'f2',
     });
   });
 });

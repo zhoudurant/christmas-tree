@@ -100,12 +100,27 @@ async function bootstrap(): Promise<void> {
   appShell.dataset.hdUpgraded = loadingPlan.initialModelTier === 'desktop' ? 'true' : 'false';
   appShell.dataset.entered = 'false';
 
-  const { angleDeg, focusPreset, skipEntryOverlay, treeMode, foliageVariant, baroqueVariant } = parsedParams;
+  const {
+    angleDeg,
+    focusPreset,
+    skipEntryOverlay,
+    treeMode,
+    foliageVariant,
+    baroqueVariant,
+    archBearMode,
+    archBearFurMode,
+  } = parsedParams;
   const proceduralOptions =
     treeMode === 'procedural'
-      ? { foliageMode: foliageVariant, baroqueMode: baroqueVariant }
+      ? {
+          foliageMode: foliageVariant,
+          baroqueMode: baroqueVariant,
+          archBearMode,
+          archBearFurMode,
+        }
       : undefined;
   appShell.dataset.treeMode = treeMode;
+  appShell.dataset.archBearMode = archBearMode;
 
   let isModelReady = false;
   let isContextLost = false;

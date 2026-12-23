@@ -378,6 +378,8 @@ export class ChristmasTree3DStage {
     proceduralOpts?: {
       readonly foliageMode: 'a1' | 'a2' | 'a3';
       readonly baroqueMode: 'hybrid' | 'b1' | 'b2';
+      readonly archBearMode?: 'glb' | 'procedural';
+      readonly archBearFurMode?: 'f1' | 'f2';
     },
   ): Promise<void> {
     const gen = ++this.loadGeneration;
@@ -787,6 +789,7 @@ export class ChristmasTree3DStage {
     a.starPointLight.intensity = star * 2.8 * twinkleStar;
 
     // Sync star halo rays + volumetric core to exact swaying star hub (skip when star light is off)
+    a.updateAnimatedProps?.(t, state.lightCharge, state.skyNightProgress);
     const starVisible = star > 0.002;
     a.starHaloGroup.visible = starVisible;
     if (starVisible) {

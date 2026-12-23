@@ -2,6 +2,8 @@ export type LoadingOverlayState = 'loading' | 'ready' | 'unwrapping' | 'error';
 export type CameraFocusPreset = 'giant-bear' | 'arch-bear' | 'tree-mid' | 'tree-star';
 export type AssetTierOverride = 'desktop' | 'mobile' | null;
 export type TreeSourceMode = 'glb' | 'procedural';
+export type ArchBearSourceMode = 'glb' | 'procedural';
+export type ArchBearFurVariant = 'f1' | 'f2';
 export type ProceduralFoliageVariant = 'a1' | 'a2' | 'a3';
 export type ProceduralBaroqueVariant = 'hybrid' | 'b1' | 'b2';
 
@@ -13,6 +15,8 @@ export interface ParsedSceneParams {
   readonly treeMode: TreeSourceMode;
   readonly foliageVariant: ProceduralFoliageVariant;
   readonly baroqueVariant: ProceduralBaroqueVariant;
+  readonly archBearMode: ArchBearSourceMode;
+  readonly archBearFurMode: ArchBearFurVariant;
 }
 
 export function parseInspectionUrlParams(search: string): ParsedSceneParams {
@@ -46,6 +50,10 @@ export function parseInspectionUrlParams(search: string): ParsedSceneParams {
   const rawBaroque = params.get('baroque');
   const baroqueVariant: ProceduralBaroqueVariant =
     rawBaroque === 'hybrid' || rawBaroque === 'b1' || rawBaroque === 'b2' ? rawBaroque : 'hybrid';
+  const archBearMode: ArchBearSourceMode =
+    params.get('archBear') === 'procedural' ? 'procedural' : 'glb';
+  const rawBearFur = params.get('bearFur');
+  const archBearFurMode: ArchBearFurVariant = rawBearFur === 'f1' ? 'f1' : 'f2';
 
   return {
     tierOverride,
@@ -55,6 +63,8 @@ export function parseInspectionUrlParams(search: string): ParsedSceneParams {
     treeMode,
     foliageVariant,
     baroqueVariant,
+    archBearMode,
+    archBearFurMode,
   };
 }
 
