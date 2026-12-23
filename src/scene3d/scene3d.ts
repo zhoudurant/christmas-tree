@@ -28,6 +28,11 @@ import {
   type GlbTreeAssembly,
 } from './glbTreeLoader';
 import { createHolidayMaterialPalette } from './materials';
+import {
+  NEBULA_SINGULARITY_CENTER,
+  NebulaChristmasTree3D,
+  type NebulaGestureFieldInput,
+} from './nebulaTree3d';
 import { ParticleSystem3D } from './particles3d';
 import { createSnowCrystal3D, type SnowCrystal3D } from './snowflakeCrystal';
 
@@ -38,6 +43,7 @@ export interface Render3DStats {
   readonly snappedBulbs: number;
   readonly snowSamples: number;
   readonly activeSnowClumps: number;
+  readonly nebulaParticles: number;
   readonly proceduralBuildMs: number;
   readonly cameraAzimuthDeg: number;
   readonly cameraZoomScale: number;
@@ -62,6 +68,7 @@ const SKY_VERTEX_SHADER = /* glsl */ `
 const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uNight;
   uniform float uLight;
+  uniform float uNebula;
   varying vec3 vWorldDir;
 
   void main() {
@@ -89,11 +96,19 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     vec3 nightSky = mix(nightBottom, nightMid, smoothstep(0.28, 0.54, h));
     nightSky = mix(nightSky, nightTop, smoothstep(0.54, 0.90, h));
 
+    // Deep cosmic velvet backdrop for the 26,000-particle nebula tree
+    vec3 cosmicBottom = vec3(0.0008, 0.0022, 0.0085);
+    vec3 cosmicMid    = vec3(0.0016, 0.0048, 0.0180);
+    vec3 cosmicTop    = vec3(0.0004, 0.0012, 0.0055);
+    vec3 cosmicSky = mix(cosmicBottom, cosmicMid, smoothstep(0.26, 0.54, h));
+    cosmicSky = mix(cosmicSky, cosmicTop, smoothstep(0.54, 0.92, h));
+
     vec3 col = mix(daySky, duskSky, smoothstep(0.0, 0.28, uNight));
     col = mix(col, nightSky, smoothstep(0.20, 1.0, uNight));
+    col = mix(col, cosmicSky, clamp(uNebula, 0.0, 1.0));
 
     float horizonGlow = exp(-pow((h - 0.45) * 5.8, 2.0));
-    col += vec3(0.022, 0.013, 0.004) * horizonGlow * uLight;
+    col += vec3(0.022, 0.013, 0.004) * horizonGlow * uLight * (1.0 - uNebula * 0.85);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -112,7 +127,17 @@ export class ChristmasTree3DStage {
 
   private readonly palette = createHolidayMaterialPalette();
   private readonly particles = new ParticleSystem3D();
+  private readonly nebulaTree: NebulaChristmasTree3D;
   private readonly snowCrystal: SnowCrystal3D = createSnowCrystal3D();
+  private readonly nebulaRaycaster = new THREE.Raycaster();
+  private readonly nebulaPointerNdc = new THREE.Vector2();
+  private readonly nebulaInteractionPlane = new THREE.Plane();
+  private readonly nebulaPlaneNormal = new THREE.Vector3();
+  private readonly nebulaHitPoint = new THREE.Vector3();
+  private visualGather = 0;
+  private visualNebulaFade = 0;
+  private nebulaOrbitFree = false;
+  private lastPhaseInRender: TreeSimulationState['phase'] = 'snow_covered';
   private snowCrystalState = {
     active: false,
     approach: 0,
@@ -129,6 +154,7 @@ export class ChristmasTree3DStage {
   private readonly skyUniforms = {
     uNight: { value: 0 },
     uLight: { value: 0 },
+    uNebula: { value: 0 },
   };
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
@@ -258,6 +284,8 @@ export class ChristmasTree3DStage {
     this.scene.add(this.rimDirLight);
 
     this.scene.add(this.particles.group);
+    this.nebulaTree = new NebulaChristmasTree3D(this.isMobileDevice);
+    this.scene.add(this.nebulaTree.group);
     this.scene.add(this.snowCrystal.group);
 
     const width = Math.max(1, window.innerWidth);
@@ -654,6 +682,39 @@ export class ChristmasTree3DStage {
 
   public resetParticles(): void {
     this.particles.reset();
+    this.visualGather = 0;
+    this.visualNebulaFade = 0;
+    this.nebulaOrbitFree = false;
+    this.nebulaTree.setPointerWorld(null, false);
+    if (this.assembly) {
+      this.assembly.root.visible = true;
+      this.assembly.root.scale.setScalar(1);
+      this.assembly.root.rotation.set(0, 0, 0);
+      this.assembly.root.position.set(0, 0, 0);
+    }
+  }
+
+  public setNebulaGestureField(input: NebulaGestureFieldInput): void {
+    this.nebulaTree.setGestureField(input);
+  }
+
+  private updateNebulaPointerFromClient(clientX: number, clientY: number, active: boolean): void {
+    if (!this.nebulaOrbitFree || !active) {
+      this.nebulaTree.setPointerWorld(null, false);
+      return;
+    }
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    this.nebulaPointerNdc.set((clientX / width) * 2 - 1, -(clientY / height) * 2 + 1);
+    this.nebulaRaycaster.setFromCamera(this.nebulaPointerNdc, this.camera);
+    this.camera.getWorldDirection(this.nebulaPlaneNormal).negate();
+    this.nebulaInteractionPlane.setFromNormalAndCoplanarPoint(
+      this.nebulaPlaneNormal,
+      NEBULA_SINGULARITY_CENTER,
+    );
+    if (this.nebulaRaycaster.ray.intersectPlane(this.nebulaInteractionPlane, this.nebulaHitPoint)) {
+      this.nebulaTree.setPointerWorld(this.nebulaHitPoint, true);
+    }
   }
 
   public setSnowCrystalTransition(
@@ -734,6 +795,7 @@ export class ChristmasTree3DStage {
       snappedBulbs: this.assembly?.stats.snappedBulbCount ?? 0,
       snowSamples: this.assembly?.stats.snowSampleCount ?? 0,
       activeSnowClumps: this.particles.getActiveClumpCount(),
+      nebulaParticles: this.nebulaTree.particleCount,
       proceduralBuildMs: this.assembly?.stats.proceduralBuildMs ?? 0,
       cameraAzimuthDeg: Number(THREE.MathUtils.radToDeg(this.cameraRig.currentAzimuth).toFixed(1)),
       cameraZoomScale: Number(this.cameraRig.currentZoomScale.toFixed(3)),
@@ -814,6 +876,60 @@ export class ChristmasTree3DStage {
     if (this.contextLost) return;
     const night = state.skyNightProgress;
 
+    const inNebulaMode =
+      state.phase === 'nebula_blooming' || state.phase === 'nebula_active';
+    const enteringNebulaNow =
+      state.phase === 'nebula_blooming' && this.lastPhaseInRender !== 'nebula_blooming';
+    const exitingNebulaNow =
+      !inNebulaMode &&
+      (this.lastPhaseInRender === 'nebula_blooming' || this.lastPhaseInRender === 'nebula_active');
+    this.lastPhaseInRender = state.phase;
+
+    if (enteringNebulaNow) {
+      this.nebulaTree.triggerShockwaveAtSingularity();
+      // Gently re-center camera framing for the centered 26,000-particle Christmas tree
+      this.customCameraFocus = null;
+      this.activeFocusPreset = null;
+      this.cameraRig.targetPan = { x: 0, y: 0, z: 0 };
+      this.cameraRig.targetZoomScale = 1;
+      this.cameraRig.targetElevation = THREE.MathUtils.degToRad(4.5);
+    }
+    if (exitingNebulaNow) {
+      this.nebulaTree.setPointerWorld(null, false);
+      // Smoothly clamp azimuth back into realistic scene orbit bounds when returning
+      this.cameraRig.targetAzimuth = THREE.MathUtils.clamp(
+        ((this.cameraRig.targetAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI,
+        -MAX_ORBIT_AZIMUTH,
+        MAX_ORBIT_AZIMUTH,
+      );
+      this.cameraRig.targetElevation = THREE.MathUtils.clamp(
+        this.cameraRig.targetElevation,
+        MIN_ORBIT_ELEVATION,
+        MAX_ORBIT_ELEVATION,
+      );
+    }
+    this.nebulaOrbitFree = inNebulaMode;
+
+    // Smooth visual collapse & nebula fade envelopes
+    if (dt <= 0) {
+      this.visualGather = state.nebulaGatherProgress;
+      this.visualNebulaFade = inNebulaMode ? 1 : 0;
+    } else {
+      const gatherTarget = inNebulaMode ? 1 : state.nebulaGatherProgress;
+      const gatherSpeed = gatherTarget < this.visualGather ? 5.2 : 7.5;
+      this.visualGather += (gatherTarget - this.visualGather) * Math.min(1, dt * gatherSpeed);
+      if (Math.abs(gatherTarget - this.visualGather) < 0.0008) {
+        this.visualGather = gatherTarget;
+      }
+
+      const nebulaTarget = inNebulaMode ? 1 : 0;
+      const fadeSpeed = inNebulaMode ? 9.0 : 5.5;
+      this.visualNebulaFade += (nebulaTarget - this.visualNebulaFade) * Math.min(1, dt * fadeSpeed);
+      if (Math.abs(nebulaTarget - this.visualNebulaFade) < 0.0008) {
+        this.visualNebulaFade = nebulaTarget;
+      }
+    }
+
     if (this.assembly) {
       // Smoothly damp shader snow cover so surface snow recedes fluidly alongside falling snow powder & clumps
       if (dt <= 0) {
@@ -825,27 +941,60 @@ export class ChristmasTree3DStage {
         }
       }
 
-      this.syncAssemblyVisualState(this.assembly, state, dt);
+      const hideRealistic = inNebulaMode || this.visualGather >= 0.992;
+      this.assembly.root.visible = !hideRealistic;
 
-      // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
-      // while snapping immediately on initial load, reset (dt <= 0), or when sway settles
-      this.shadowUpdateCooldownSec = Math.max(0, this.shadowUpdateCooldownSec - dt);
-      const swayDelta = Math.abs(state.swayAngle - this.lastShadowSwayDeg);
-      const swayThreshold = this.isMobileDevice ? 0.16 : 0.06;
-      const settlingSnap = Math.abs(state.swayVelocity) < 0.6 && swayDelta > 0.015;
-      const activeSwayUpdate =
-        this.shadowUpdateCooldownSec <= 0 && swayDelta >= swayThreshold;
-      if (this.shadowNeedsInitialRender || dt <= 0 || settlingSnap || activeSwayUpdate) {
-        this.renderer.shadowMap.needsUpdate = true;
-        this.lastShadowSwayDeg = state.swayAngle;
-        this.shadowNeedsInitialRender = false;
-        this.shadowUpdateCooldownSec = this.isMobileDevice ? 0.05 : 0.033;
+      if (!hideRealistic) {
+        this.syncAssemblyVisualState(this.assembly, state, dt);
+
+        // Apply vortex gravitational collapse around NEBULA_SINGULARITY_CENTER (0, 3.05, 0)
+        // Works seamlessly across GLB, procedural baroque pavilion, and rigged SkinnedMesh bears!
+        const g = THREE.MathUtils.clamp(this.visualGather, 0, 1);
+        if (g > 0.0005) {
+          const easeG = g * g * (3 - 2 * g);
+          const s = Math.max(0.002, Math.pow(1 - easeG, 1.35));
+          const spinRad = Math.pow(g, 1.75) * 2.15;
+          this.assembly.root.scale.setScalar(s);
+          this.assembly.root.rotation.set(0, spinRad, 0);
+          this.assembly.root.position.set(
+            NEBULA_SINGULARITY_CENTER.x * (1 - s),
+            NEBULA_SINGULARITY_CENTER.y * (1 - s),
+            NEBULA_SINGULARITY_CENTER.z * (1 - s),
+          );
+          const lightAtten = Math.max(0, 1 - g * 1.15);
+          this.assembly.groundBounceMat.opacity *= lightAtten;
+          this.assembly.archPointLight.intensity *= lightAtten;
+          this.assembly.treeWarmFillLight.intensity *= lightAtten;
+          this.assembly.coreGlowLight.intensity *= lightAtten;
+          this.assembly.starPointLight.intensity *= lightAtten;
+        } else {
+          this.assembly.root.scale.setScalar(1);
+          this.assembly.root.rotation.set(0, 0, 0);
+          this.assembly.root.position.set(0, 0, 0);
+        }
+
+        // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
+        // while snapping immediately on initial load, reset (dt <= 0), or when sway settles
+        this.shadowUpdateCooldownSec = Math.max(0, this.shadowUpdateCooldownSec - dt);
+        const swayDelta = Math.abs(state.swayAngle - this.lastShadowSwayDeg);
+        const swayThreshold = this.isMobileDevice ? 0.16 : 0.06;
+        const settlingSnap = Math.abs(state.swayVelocity) < 0.6 && swayDelta > 0.015;
+        const activeSwayUpdate =
+          this.shadowUpdateCooldownSec <= 0 && swayDelta >= swayThreshold;
+        if (this.shadowNeedsInitialRender || dt <= 0 || settlingSnap || activeSwayUpdate) {
+          this.renderer.shadowMap.needsUpdate = true;
+          this.lastShadowSwayDeg = state.swayAngle;
+          this.shadowNeedsInitialRender = false;
+          this.shadowUpdateCooldownSec = this.isMobileDevice ? 0.05 : 0.033;
+        }
       }
     }
 
     // 4. Atmospheric Sky Dome, Ambient Environment & HDR Bloom Strength
+    const cosmicMix = Math.max(this.visualGather * 0.85, this.visualNebulaFade);
     this.skyUniforms.uNight.value = night;
     this.skyUniforms.uLight.value = state.lightCharge;
+    this.skyUniforms.uNebula.value = cosmicMix;
 
     this.hemiLight.color.lerpColors(this.daySkyColor, this.nightSkyColor, night);
     this.hemiLight.groundColor.lerpColors(this.dayGroundColor, this.nightGroundColor, night);
@@ -861,20 +1010,38 @@ export class ChristmasTree3DStage {
     const snowBloomAtten = this.snowCrystalState.active
       ? Math.max(0, 1 - Math.max(0, (this.snowCrystalState.approach - 0.55) / 0.35))
       : 1;
-    const effectiveBloomStrength = state.lightCharge * BLOOM_STRENGTH_MAX * snowBloomAtten;
+    const gatherBloomBoost = this.visualGather * 0.14;
+    const supernovaBloomBoost = inNebulaMode
+      ? Math.sin(Math.min(1, state.nebulaBloomProgress / 0.35) * Math.PI) * 0.22
+      : 0;
+    const baseBloom = inNebulaMode
+      ? 0.34 * this.visualNebulaFade + supernovaBloomBoost
+      : state.lightCharge * BLOOM_STRENGTH_MAX + gatherBloomBoost;
+    const effectiveBloomStrength = baseBloom * snowBloomAtten;
     const bloomActive = this.bloomSupported && effectiveBloomStrength > 0.0015;
     this.bloomPass.enabled = bloomActive;
     if (bloomActive) {
       this.bloomPass.strength = effectiveBloomStrength;
     }
 
-    // 5. Update 3D Particle System (continuous snow cascade + powder mist + sparkles)
+    // 5. Update 3D Particle Systems (snowfall/sparkles + 26,000-particle nebula tree & singularity core)
     this.particles.update(dt, state, this.assembly, snowfallBoost);
+    this.nebulaTree.update({
+      dt,
+      elapsedTime: state.elapsedTime,
+      viewportHeight: this.cachedViewportHeight,
+      pixelRatio: this.renderer.getPixelRatio(),
+      gatherProgress: this.visualGather,
+      bloomProgress: state.nebulaBloomProgress,
+      inNebula: inNebulaMode || this.visualNebulaFade > 0.01,
+      nebulaFade: this.visualNebulaFade,
+    });
 
-    // 6. Smooth ±45° Orbit Camera, Zoom & Persistent Screen-Space Pan
+    // 6. Smooth Orbit Camera (±45° in realistic diorama, unrestricted 360° in nebula mode), Zoom & Pan
     stepCameraRig(this.cameraRig, dt, {
       isDragging: this.orbitDragging,
       activePointerCount: this.activePointers.size,
+      freeOrbit360: this.nebulaOrbitFree,
     });
 
     const suppressParallax = shouldSuppressAutoHomeAndParallax(this.cameraRig);
@@ -957,6 +1124,7 @@ export class ChristmasTree3DStage {
     this.assembly = null;
     this.palette.dispose();
     this.particles.dispose();
+    this.nebulaTree.dispose();
     this.snowCrystal.dispose();
     this.skyGeo.dispose();
     this.skyMat.dispose();
@@ -1275,6 +1443,9 @@ export class ChristmasTree3DStage {
         this.orbitDragging = false;
         this.orbitPointerId = null;
         this.dragMode = 'orbit';
+        if (e.pointerType !== 'mouse') {
+          this.nebulaTree.setPointerWorld(null, false);
+        }
         this.syncCanvasCursor();
       }
     };
@@ -1333,6 +1504,13 @@ export class ChristmasTree3DStage {
 
         if (this.dragMode === 'pan') {
           this.applyScreenPan(dx, dy);
+        } else if (this.nebulaOrbitFree) {
+          this.cameraRig.targetAzimuth -= dx * 0.0068;
+          this.cameraRig.targetElevation = THREE.MathUtils.clamp(
+            this.cameraRig.targetElevation + dy * 0.0042,
+            THREE.MathUtils.degToRad(-12),
+            THREE.MathUtils.degToRad(32),
+          );
         } else {
           this.cameraRig.targetAzimuth = THREE.MathUtils.clamp(
             this.cameraRig.targetAzimuth - dx * 0.0062,
@@ -1346,6 +1524,10 @@ export class ChristmasTree3DStage {
           );
         }
 
+        if (this.nebulaOrbitFree) {
+          this.updateNebulaPointerFromClient(e.clientX, e.clientY, true);
+        }
+
         if (Math.abs(dx) + Math.abs(dy) > 6) {
           this.lastTapTimeMs = 0;
           this.markOrbitUsed();
@@ -1355,8 +1537,19 @@ export class ChristmasTree3DStage {
         const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
         this.parallaxX = nx;
         this.parallaxY = -ny;
+        if (this.nebulaOrbitFree) {
+          this.updateNebulaPointerFromClient(e.clientX, e.clientY, true);
+        }
       }
     };
+
+    dom.addEventListener(
+      'pointerleave',
+      () => {
+        this.nebulaTree.setPointerWorld(null, false);
+      },
+      { signal },
+    );
 
     dom.addEventListener('pointermove', handlePointerMove, { signal });
     window.addEventListener(

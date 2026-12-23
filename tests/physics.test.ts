@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyNebulaAction,
   createInitialState,
   createStateAtProgress,
   DEFAULT_PHYSICS_CONFIG,
@@ -153,12 +154,21 @@ describe('Christmas tree shake-to-clear and shake-to-light behavior', () => {
       expect(state.lightCharge).toBeLessThanOrEqual(1);
     }
 
-    // Reach full lit state, then keep shaking to verify sparkle_burst events and stability
-    const full = runFrames(createInitialState(), 900, (_, t) => Math.sin(t * Math.PI * 2 * 1.6) * 0.8);
-    expect(full.state.phase).toBe('lit_complete');
+    // Reach full lit state cleanly, then keep shaking to verify sparkle_burst & nebula gathering progression
+    const dt = 1 / 60;
+    let litState = createInitialState();
+    for (let i = 0; i < 900; i++) {
+      const t = i * dt;
+      litState = stepSimulation(
+        litState,
+        sanitizeSliderInput(Math.sin(t * Math.PI * 2 * 1.6) * 0.8, dt, true),
+      ).state;
+      if (litState.phase === 'lit_complete') break;
+    }
+    expect(litState.phase).toBe('lit_complete');
 
-    const extra = runFrames(full.state, 60, (_, t) => Math.sin(t * Math.PI * 2 * 1.8) * 0.7);
-    expect(extra.state.phase).toBe('lit_complete');
+    const extra = runFrames(litState, 60, (_, t) => Math.sin(t * Math.PI * 2 * 1.8) * 0.7);
+    expect(['lit_complete', 'gathering_nebula']).toContain(extra.state.phase);
     expect(extra.events.some((e) => e.kind === 'sparkle_burst')).toBe(true);
 
     // Releasing slider settles sway back near 0
@@ -215,5 +225,73 @@ describe('Christmas tree shake-to-clear and shake-to-light behavior', () => {
       expect(state.bearSwayAngle).toBe(0);
     }
     expect(maxAbsTreeSway).toBeGreaterThan(2.5);
+  });
+
+  it('gathers the lit tree to center singularity on continued sliding and enters/exits nebula via button or gesture', () => {
+    const dt = 1 / 60;
+    // 1. Pre-lit states must never enter nebula or gather energy
+    const notLit = createStateAtProgress(0, 0.8, 4);
+    expect(notLit.nebulaGatherProgress).toBe(0);
+    const blockedEnter = applyNebulaAction(notLit, { kind: 'enter_nebula', source: 'gesture' });
+    expect(blockedEnter.state.phase).toBe('charging_lights');
+    expect(blockedEnter.events).toHaveLength(0);
+
+    // 2. Start from full night lit_complete and keep sliding back-and-forth until singularity_ready
+    let state = createStateAtProgress(0, 1, 10);
+    let sawGathering = false;
+    let singularityEventCount = 0;
+
+    for (let i = 0; i < 600; i++) {
+      const t = i * dt;
+      const pos = Math.sin(t * Math.PI * 2 * 1.55) * 0.78;
+      const res = stepSimulation(state, sanitizeSliderInput(pos, dt, true));
+      state = res.state;
+      if (state.phase === 'gathering_nebula') {
+        sawGathering = true;
+        // Premature enter while still gathering must be ignored
+        expect(applyNebulaAction(state, { kind: 'enter_nebula', source: 'button' }).state.phase).toBe(
+          'gathering_nebula',
+        );
+      }
+      for (const ev of res.events) {
+        if (ev.kind === 'singularity_ready') singularityEventCount++;
+      }
+      if (state.phase === 'singularity_ready') break;
+    }
+
+    expect(sawGathering).toBe(true);
+    expect(singularityEventCount).toBe(1);
+    expect(state.phase).toBe('singularity_ready');
+    expect(state.nebulaGatherProgress).toBe(1);
+
+    // 3. Continuing to shake at singularity_ready stays stably pinned without duplicate milestone
+    const hold = runFrames(state, 45, (_, t) => Math.sin(t * Math.PI * 2 * 1.6) * 0.75);
+    expect(hold.state.phase).toBe('singularity_ready');
+    expect(hold.state.nebulaGatherProgress).toBe(1);
+    expect(hold.events.filter((e) => e.kind === 'singularity_ready')).toHaveLength(0);
+
+    // 4. Trigger enter via simulated camera gesture (identical path to UI button)
+    const entered = applyNebulaAction(hold.state, { kind: 'enter_nebula', source: 'gesture' });
+    expect(entered.state.phase).toBe('nebula_blooming');
+    expect(entered.state.nebulaBloomProgress).toBe(0);
+    expect(entered.events).toEqual([{ kind: 'nebula_entered' }]);
+
+    // 5. Advance frames through bloom duration -> settles into nebula_active
+    const bloomed = runFrames(entered.state, 180, () => 0, false);
+    expect(bloomed.state.phase).toBe('nebula_active');
+    expect(bloomed.state.nebulaBloomProgress).toBe(1);
+
+    // 6. Exit nebula returns cleanly to lit_complete so user can gather again
+    const exited = applyNebulaAction(bloomed.state, { kind: 'exit_nebula', source: 'button' });
+    expect(exited.state.phase).toBe('lit_complete');
+    expect(exited.state.nebulaGatherProgress).toBe(0);
+    expect(exited.state.nebulaBloomProgress).toBe(0);
+    expect(exited.events).toEqual([{ kind: 'nebula_exited' }]);
+
+    // 7. Snow reset snapshot cleanly clears all nebula progress back to snow_covered
+    const reset = createStateAtProgress(1, 0, bloomed.state.elapsedTime);
+    expect(reset.phase).toBe('snow_covered');
+    expect(reset.nebulaGatherProgress).toBe(0);
+    expect(reset.nebulaBloomProgress).toBe(0);
   });
 });

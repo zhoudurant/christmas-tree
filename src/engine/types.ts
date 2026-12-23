@@ -2,7 +2,17 @@ export type TreePhase =
   | 'snow_covered'
   | 'shaking_snow'
   | 'charging_lights'
-  | 'lit_complete';
+  | 'lit_complete'
+  | 'gathering_nebula'
+  | 'singularity_ready'
+  | 'nebula_blooming'
+  | 'nebula_active';
+
+export type NebulaActionSource = 'button' | 'gesture';
+
+export type NebulaAction =
+  | { readonly kind: 'enter_nebula'; readonly source: NebulaActionSource }
+  | { readonly kind: 'exit_nebula'; readonly source: NebulaActionSource };
 
 export type SnowPatchId =
   | 'star_cap'
@@ -59,7 +69,10 @@ export interface MilestoneEvent {
     | 'circuit_marquee'
     | 'circuit_pavilion'
     | 'circuit_star'
-    | 'fully_lit';
+    | 'fully_lit'
+    | 'singularity_ready'
+    | 'nebula_entered'
+    | 'nebula_exited';
 }
 
 export interface SparkleBurstEvent {
@@ -85,6 +98,12 @@ export interface PhysicsConfig {
   readonly lightChargeEnergy: number;
   /** Brief beat (seconds) after snow hits 0 before light charge begins accumulating. */
   readonly stageTransitionBeat: number;
+  /** Brief beat (seconds) after full illumination before extra shaking begins gathering into the nebula core. */
+  readonly litCompleteBeat: number;
+  /** Total shake energy units required after full illumination to collapse the scene into the central singularity. */
+  readonly nebulaGatherEnergy: number;
+  /** Duration (seconds) of the supernova bloom from singularity core into the 26,000-particle Christmas tree. */
+  readonly nebulaBloomDurationSec: number;
   /** Spring stiffness (rad/s^2 equivalent) for tree elastic sway. */
   readonly springStiffness: number;
   /** Viscous damping coefficient for tree sway. */
@@ -120,6 +139,9 @@ export interface TreeSimulationState {
   readonly lightCharge: number; // 0..1
   readonly lights: LightGroups;
   readonly skyNightProgress: number; // 0 (winter grey) .. 1 (deep starry warm night)
+  readonly nebulaGatherEnergy: number; // 0..nebulaGatherEnergy
+  readonly nebulaGatherProgress: number; // 0 (full realistic scene) .. 1 (collapsed into center singularity)
+  readonly nebulaBloomProgress: number; // 0 (pre-bloom) .. 1 (fully settled 26,000-particle tree)
   readonly snowPatches: readonly SnowPatchState[];
   readonly shakeActivity: number; // smoothed 0..1 for subtle glow/audio modulation
   readonly elapsedTime: number; // seconds, for breathing glow & star twinkle

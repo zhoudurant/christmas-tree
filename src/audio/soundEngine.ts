@@ -65,6 +65,27 @@ export const BELL_PALETTE = {
     taperPerNote: 0.07,
     decaySec: 2.1,
   },
+  singularity_ready: {
+    freqs: [349.23, 466.16, 523.25, 622.25] as const, // F4, Bb4, C5, Eb5 luminous suspension
+    stepSec: 0.11,
+    baseVolume: 0.054,
+    taperPerNote: 0.05,
+    decaySec: 1.85,
+  },
+  nebula_entered: {
+    freqs: [233.08, 311.13, 349.23, 466.16, 523.25, 622.25, 698.46] as const, // Bb3 -> F5 cosmic bloom arpeggio
+    stepSec: 0.085,
+    baseVolume: 0.06,
+    taperPerNote: 0.06,
+    decaySec: 2.45,
+  },
+  nebula_exited: {
+    freqs: [523.25, 466.16, 349.23, 311.13] as const, // C5 -> Eb4 gentle return
+    stepSec: 0.08,
+    baseVolume: 0.048,
+    taperPerNote: 0.08,
+    decaySec: 1.35,
+  },
   sparkle_burst: {
     pool: [349.23, 392.0, 466.16, 523.25, 622.25] as const, // F4, G4, Bb4, C5, Eb5
     volumeScale: 0.024,
@@ -484,6 +505,42 @@ export class HolidaySoundEngine {
         }
         case 'fully_lit': {
           const spec = BELL_PALETTE.fully_lit;
+          this.playBellChord(
+            ctx,
+            spec.freqs,
+            spec.stepSec,
+            spec.baseVolume,
+            spec.taperPerNote,
+            spec.decaySec,
+          );
+          break;
+        }
+        case 'singularity_ready': {
+          const spec = BELL_PALETTE.singularity_ready;
+          this.playBellChord(
+            ctx,
+            spec.freqs,
+            spec.stepSec,
+            spec.baseVolume,
+            spec.taperPerNote,
+            spec.decaySec,
+          );
+          break;
+        }
+        case 'nebula_entered': {
+          const spec = BELL_PALETTE.nebula_entered;
+          this.playBellChord(
+            ctx,
+            spec.freqs,
+            spec.stepSec,
+            spec.baseVolume,
+            spec.taperPerNote,
+            spec.decaySec,
+          );
+          break;
+        }
+        case 'nebula_exited': {
+          const spec = BELL_PALETTE.nebula_exited;
           this.playBellChord(
             ctx,
             spec.freqs,

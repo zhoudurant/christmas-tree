@@ -201,10 +201,15 @@ export function resetCameraRigToHome(state: CameraRigState): void {
 export function stepCameraRig(
   state: CameraRigState,
   dt: number,
-  interaction: { readonly isDragging: boolean; readonly activePointerCount: number },
+  interaction: {
+    readonly isDragging: boolean;
+    readonly activePointerCount: number;
+    readonly freeOrbit360?: boolean;
+  },
 ): void {
   const safeDt = Math.max(0, dt);
-  const suppressHome = shouldSuppressAutoHomeAndParallax(state);
+  const suppressHome =
+    Boolean(interaction.freeOrbit360) || shouldSuppressAutoHomeAndParallax(state);
 
   if (!interaction.isDragging && interaction.activePointerCount < 2 && !state.orbitLockedForInspection) {
     state.idleSinceOrbitSec += safeDt;

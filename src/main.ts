@@ -1,12 +1,14 @@
 import './styles/main.css';
 import { HolidaySoundEngine } from './audio/soundEngine';
 import {
+  applyNebulaAction,
   createInitialState,
   createStateAtProgress,
   sanitizeSliderInput,
   stepSimulation,
 } from './engine/physics';
-import type { TreeSimulationState } from './engine/types';
+import type { NebulaAction, TreeSimulationState } from './engine/types';
+import type { NebulaGestureFieldInput } from './scene3d/nebulaTree3d';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import {
   createInitialGiftWrapState,
@@ -80,6 +82,8 @@ async function bootstrap(): Promise<void> {
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
+  const nebulaEnterBtn = requireElement<HTMLButtonElement>('nebulaEnterBtn');
+  const nebulaExitBtn = requireElement<HTMLButtonElement>('nebulaExitBtn');
   const snowResetOverlay = requireElement<HTMLElement>('snowResetOverlay');
   const snowResetVeil = requireElement<HTMLElement>('snowResetVeil');
 
@@ -420,6 +424,8 @@ async function bootstrap(): Promise<void> {
   let lastShakeCss = '';
   let lastPhaseAttr = '';
   let lastNightAttr = '';
+  let lastNebulaGatherAttr = '';
+  let lastNebulaParticlesAttr = '';
   let lastModelReady = '';
   let lastDrawCalls = '';
   let lastTriangles = '';
@@ -451,6 +457,27 @@ async function bootstrap(): Promise<void> {
     if (next.phase !== lastPhaseAttr) {
       lastPhaseAttr = next.phase;
       appShell.dataset.phase = next.phase;
+
+      const canEnterNebula = next.phase === 'singularity_ready';
+      nebulaEnterBtn.disabled = !canEnterNebula;
+      nebulaEnterBtn.tabIndex = canEnterNebula ? 0 : -1;
+      nebulaEnterBtn.setAttribute('aria-hidden', String(!canEnterNebula));
+
+      const canExitNebula =
+        next.phase === 'nebula_blooming' || next.phase === 'nebula_active';
+      nebulaExitBtn.disabled = !canExitNebula;
+      nebulaExitBtn.tabIndex = canExitNebula ? 0 : -1;
+      nebulaExitBtn.setAttribute('aria-hidden', String(!canExitNebula));
+
+      // Lock bottom slider during singularity hold & immersed nebula viewing; restore cleanly in realistic scene
+      if (!snowWipeActive) {
+        slider.setDisabled(canEnterNebula || canExitNebula);
+      }
+    }
+    const gatherAttr = next.nebulaGatherProgress.toFixed(2);
+    if (gatherAttr !== lastNebulaGatherAttr) {
+      lastNebulaGatherAttr = gatherAttr;
+      appShell.dataset.nebulaGather = gatherAttr;
     }
     const nightAttr = next.skyNightProgress > 0.35 ? 'true' : 'false';
     if (nightAttr !== lastNightAttr) {
@@ -500,11 +527,61 @@ async function bootstrap(): Promise<void> {
       if (stats.proceduralBuildMs > 0) {
         appShell.dataset.proceduralBuildMs = String(stats.proceduralBuildMs);
       }
+      const nebulaParticlesStr = String(stats.nebulaParticles);
+      if (nebulaParticlesStr !== lastNebulaParticlesAttr) {
+        lastNebulaParticlesAttr = nebulaParticlesStr;
+        appShell.dataset.nebulaParticles = nebulaParticlesStr;
+      }
       if (cameraPanStr !== lastCameraPan) {
         lastCameraPan = cameraPanStr;
         appShell.dataset.cameraPan = cameraPanStr;
       }
     }
+  };
+
+  const triggerNebulaAction = (action: NebulaAction): boolean => {
+    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) return false;
+    const res = applyNebulaAction(state, action);
+    if (res.state === state) return false;
+    state = res.state;
+    if (action.kind === 'exit_nebula') {
+      slider.reset();
+    }
+    if (res.events.length > 0) {
+      stage.ingestEvents(res.events, state);
+      sound.handleEvents(res.events);
+    }
+    syncDomHud(state);
+    return true;
+  };
+
+  nebulaEnterBtn.addEventListener('click', () => {
+    sound.unlock();
+    syncMuteButton();
+    triggerNebulaAction({ kind: 'enter_nebula', source: 'button' });
+  });
+
+  nebulaExitBtn.addEventListener('click', () => {
+    triggerNebulaAction({ kind: 'exit_nebula', source: 'button' });
+  });
+
+  // Expose decoupled gesture-ready bridge so future camera hand-gesture modules plug in cleanly
+  (
+    window as Window & {
+      __christmasTreeNebula?: {
+        triggerAction: (action: NebulaAction) => boolean;
+        setGestureField: (input: NebulaGestureFieldInput) => void;
+        getPhase: () => TreeSimulationState['phase'];
+        getGatherProgress: () => number;
+        getBloomProgress: () => number;
+      };
+    }
+  ).__christmasTreeNebula = {
+    triggerAction: triggerNebulaAction,
+    setGestureField: (input) => stage.setNebulaGestureField(input),
+    getPhase: () => state.phase,
+    getGatherProgress: () => state.nebulaGatherProgress,
+    getBloomProgress: () => state.nebulaBloomProgress,
   };
 
   muteBtn.addEventListener('click', () => {

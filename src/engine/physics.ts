@@ -1,6 +1,7 @@
 import type {
   LightGroups,
   MilestoneEvent,
+  NebulaAction,
   PhysicsConfig,
   SanitizedInput,
   SimulationEvent,
@@ -39,6 +40,9 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   snowClearEnergy: 9.2,
   lightChargeEnergy: 9.4,
   stageTransitionBeat: 0.28,
+  litCompleteBeat: 0.45,
+  nebulaGatherEnergy: 8.6,
+  nebulaBloomDurationSec: 2.05,
   springStiffness: 92,
   springDamping: 7.4,
   swayDriveGain: 48,
@@ -148,11 +152,69 @@ export function createStateAtProgress(
     lightCharge,
     lights,
     skyNightProgress: computeSkyNightProgress(snowClearedFraction, lightCharge),
+    nebulaGatherEnergy: 0,
+    nebulaGatherProgress: 0,
+    nebulaBloomProgress: 0,
     snowPatches: computeSnowPatches(snowClearedFraction),
     shakeActivity: 0,
     elapsedTime,
     triggeredMilestones: [],
   };
+}
+
+/**
+ * Unified command bus for entering or exiting the 26,000-particle nebula tree.
+ * Both the UI button and future camera hand-gesture adapters call this exact pure transition.
+ */
+export function applyNebulaAction(
+  prev: TreeSimulationState,
+  action: NebulaAction,
+  config: PhysicsConfig = DEFAULT_PHYSICS_CONFIG,
+): StepResult {
+  if (action.kind === 'enter_nebula') {
+    if (prev.phase !== 'singularity_ready') {
+      return { state: prev, events: [] };
+    }
+    const triggered = new Set<MilestoneEvent['kind']>(prev.triggeredMilestones);
+    triggered.add('nebula_entered');
+    const nextState: TreeSimulationState = {
+      ...prev,
+      phase: 'nebula_blooming',
+      nebulaGatherEnergy: config.nebulaGatherEnergy,
+      nebulaGatherProgress: 1,
+      nebulaBloomProgress: 0,
+      swayAngle: 0,
+      swayVelocity: 0,
+      shakeActivity: 0,
+      triggeredMilestones: Array.from(triggered),
+    };
+    return { state: nextState, events: [{ kind: 'nebula_entered' }] };
+  }
+
+  // exit_nebula: return gracefully to the fully lit night realistic tree so the user can gather again anytime
+  if (
+    prev.phase !== 'nebula_blooming' &&
+    prev.phase !== 'nebula_active' &&
+    prev.phase !== 'singularity_ready'
+  ) {
+    return { state: prev, events: [] };
+  }
+  const triggered = prev.triggeredMilestones.filter(
+    (m) => m !== 'singularity_ready' && m !== 'nebula_entered' && m !== 'nebula_exited',
+  );
+  const nextState: TreeSimulationState = {
+    ...prev,
+    phase: 'lit_complete',
+    nebulaGatherEnergy: 0,
+    nebulaGatherProgress: 0,
+    nebulaBloomProgress: 0,
+    transitionCooldown: config.litCompleteBeat,
+    swayAngle: 0,
+    swayVelocity: 0,
+    shakeActivity: 0,
+    triggeredMilestones: triggered,
+  };
+  return { state: nextState, events: [{ kind: 'nebula_exited' }] };
 }
 
 export function stepSimulation(
@@ -239,9 +301,19 @@ export function stepSimulation(
   let snowEnergy = prev.snowEnergy;
   let transitionCooldown = Math.max(0, prev.transitionCooldown - dt);
   let lightEnergy = prev.lightEnergy;
+  let nebulaGatherEnergy = prev.nebulaGatherEnergy;
+  let nebulaBloomProgress = prev.nebulaBloomProgress;
   const triggered = new Set<MilestoneEvent['kind']>(prev.triggeredMilestones);
+  const isInNebulaMode = prev.phase === 'nebula_blooming' || prev.phase === 'nebula_active';
 
-  if (prev.snowRemaining > 0) {
+  if (isInNebulaMode) {
+    if (prev.phase === 'nebula_blooming') {
+      const bloomDur = Math.max(0.1, config.nebulaBloomDurationSec);
+      nebulaBloomProgress = clamp(nebulaBloomProgress + dt / bloomDur, 0, 1);
+    } else {
+      nebulaBloomProgress = 1;
+    }
+  } else if (prev.snowRemaining > 0) {
     if (shakeWork > 0) {
       snowEnergy = Math.min(config.snowClearEnergy, snowEnergy + shakeWork);
       if (snowEnergy >= config.snowClearEnergy && !triggered.has('snow_cleared')) {
@@ -253,18 +325,32 @@ export function stepSimulation(
   } else if (prev.lightCharge < 1) {
     if (transitionCooldown <= 0 && shakeWork > 0) {
       lightEnergy = Math.min(config.lightChargeEnergy, lightEnergy + shakeWork);
+      if (lightEnergy >= config.lightChargeEnergy && !triggered.has('fully_lit')) {
+        transitionCooldown = config.litCompleteBeat;
+      }
     }
-  } else if (shakeWork > 0.06) {
-    events.push({
-      kind: 'sparkle_burst',
-      intensity: clamp(shakeWork / 0.45, 0.2, 1),
-      lateralVelocity: clamp(swayVelocity * 4.5, -180, 180),
-    });
+  } else {
+    // Fully illuminated night tree: continuing to slide gathers the realistic scene toward the center singularity
+    if (shakeWork > 0.06) {
+      events.push({
+        kind: 'sparkle_burst',
+        intensity: clamp(shakeWork / 0.45, 0.2, 1),
+        lateralVelocity: clamp(swayVelocity * 4.5, -180, 180),
+      });
+    }
+    if (transitionCooldown <= 0 && shakeWork > 0 && nebulaGatherEnergy < config.nebulaGatherEnergy) {
+      nebulaGatherEnergy = Math.min(config.nebulaGatherEnergy, nebulaGatherEnergy + shakeWork);
+      if (nebulaGatherEnergy >= config.nebulaGatherEnergy && !triggered.has('singularity_ready')) {
+        triggered.add('singularity_ready');
+        events.push({ kind: 'singularity_ready' });
+      }
+    }
   }
 
   const snowClearedFraction = clamp(snowEnergy / config.snowClearEnergy, 0, 1);
   const snowRemaining = clamp(1 - snowClearedFraction, 0, 1);
   const lightCharge = clamp(lightEnergy / config.lightChargeEnergy, 0, 1);
+  const nebulaGatherProgress = clamp(nebulaGatherEnergy / config.nebulaGatherEnergy, 0, 1);
   const snowPatches = computeSnowPatches(snowClearedFraction);
   const lights = computeLightGroups(lightCharge);
 
@@ -310,8 +396,16 @@ export function stepSimulation(
   checkCircuit('fully_lit', lightCharge, 1.0);
 
   let phase: TreePhase;
-  if (lightCharge >= 1) {
-    phase = 'lit_complete';
+  if (isInNebulaMode) {
+    phase = nebulaBloomProgress >= 1 ? 'nebula_active' : 'nebula_blooming';
+  } else if (lightCharge >= 1) {
+    if (nebulaGatherProgress >= 1) {
+      phase = 'singularity_ready';
+    } else if (nebulaGatherProgress > 0.005) {
+      phase = 'gathering_nebula';
+    } else {
+      phase = 'lit_complete';
+    }
   } else if (snowRemaining <= 0) {
     phase = 'charging_lights';
   } else if (snowEnergy > 0.01) {
@@ -327,8 +421,8 @@ export function stepSimulation(
     sliderVelocity,
     lastMotionDir,
     travelSinceReversal,
-    swayAngle,
-    swayVelocity,
+    swayAngle: isInNebulaMode ? 0 : swayAngle,
+    swayVelocity: isInNebulaMode ? 0 : swayVelocity,
     bearSwayAngle,
     snowEnergy,
     snowRemaining,
@@ -337,8 +431,11 @@ export function stepSimulation(
     lightCharge,
     lights,
     skyNightProgress: computeSkyNightProgress(snowClearedFraction, lightCharge),
+    nebulaGatherEnergy,
+    nebulaGatherProgress,
+    nebulaBloomProgress,
     snowPatches,
-    shakeActivity,
+    shakeActivity: isInNebulaMode ? 0 : shakeActivity,
     elapsedTime: prev.elapsedTime + dt,
     triggeredMilestones: Array.from(triggered),
   };

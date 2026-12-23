@@ -870,10 +870,196 @@ body {
 
 /* === Hide interior HUD cleanly before user enters the scene === */
 .app-shell[data-entered='false'] .top-controls,
+.app-shell[data-entered='false'] .nebula-corner-controls,
+.app-shell[data-entered='false'] .nebula-entry-slot,
 .app-shell[data-entered='false'] .control-dock {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Hide bottom slider cleanly once gathered at singularity or immersed in 26,000-particle nebula mode */
+.app-shell[data-phase='singularity_ready'] .control-dock,
+.app-shell[data-phase='nebula_blooming'] .control-dock,
+.app-shell[data-phase='nebula_active'] .control-dock {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 16px);
+}
+
+/* === Top-left "返回实景" subtle corner pill in nebula mode === */
+.nebula-corner-controls {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 20;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px);
+  transition:
+    opacity 360ms ease,
+    visibility 360ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell[data-entered='true'][data-phase='nebula_blooming'] .nebula-corner-controls,
+.app-shell[data-entered='true'][data-phase='nebula_active'] .nebula-corner-controls {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.nebula-exit-btn {
+  padding: 0 14px 0 10px;
+  gap: 5px;
+  border-color: rgba(176, 224, 255, 0.36);
+  background: rgba(10, 18, 36, 0.44);
+  color: #eef6ff;
+}
+
+.nebula-exit-btn:hover {
+  background: rgba(16, 28, 54, 0.68);
+  border-color: rgba(255, 222, 148, 0.65);
+}
+
+/* === Glassmorphic Luminous "进入星云" Button === */
+.nebula-entry-slot {
+  position: fixed;
+  left: 50%;
+  bottom: max(54px, calc(env(safe-area-inset-bottom) + 46px));
+  transform: translate(-50%, 16px);
+  z-index: 22;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 420ms ease,
+    visibility 420ms ease,
+    transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-entry-slot {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+.nebula-enter-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 228, 160, 0.72);
+  background: linear-gradient(
+    135deg,
+    rgba(16, 30, 62, 0.68) 0%,
+    rgba(28, 42, 78, 0.56) 50%,
+    rgba(20, 26, 54, 0.74) 100%
+  );
+  color: #fff8e6;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  white-space: nowrap;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 32px rgba(4, 10, 26, 0.56),
+    0 0 28px rgba(255, 214, 126, 0.34),
+    0 0 52px rgba(114, 206, 255, 0.18),
+    inset 0 1px 0 rgba(255, 248, 224, 0.45);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background 200ms ease,
+    box-shadow 220ms ease;
+}
+
+.nebula-enter-btn::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -45%;
+  width: 38%;
+  height: 140%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 244, 214, 0) 0%,
+    rgba(255, 244, 214, 0.32) 50%,
+    rgba(168, 232, 255, 0) 100%
+  );
+  transform: skewX(-22deg);
+  pointer-events: none;
+}
+
+.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-enter-btn {
+  animation: nebulaBtnPulse 2.4s ease-in-out infinite;
+}
+
+.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-enter-btn::after {
+  animation: giftButtonShimmer 3.0s ease-in-out 0.4s infinite;
+}
+
+.nebula-enter-btn:hover {
+  transform: scale(1.03);
+  border-color: rgba(255, 240, 196, 0.94);
+  background: linear-gradient(
+    135deg,
+    rgba(22, 42, 82, 0.78) 0%,
+    rgba(38, 56, 98, 0.66) 50%,
+    rgba(24, 34, 68, 0.82) 100%
+  );
+}
+
+.nebula-enter-btn:active {
+  transform: scale(0.96);
+}
+
+.nebula-enter-btn:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px rgba(255, 236, 178, 0.92),
+    0 12px 32px rgba(4, 10, 26, 0.56),
+    0 0 34px rgba(255, 216, 130, 0.48);
+}
+
+.nebula-enter-spark {
+  font-size: 13px;
+  color: #ffe39b;
+  text-shadow: 0 0 10px rgba(255, 224, 138, 0.85);
+}
+
+@keyframes nebulaBtnPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 12px 32px rgba(4, 10, 26, 0.54),
+      0 0 22px rgba(255, 214, 126, 0.28),
+      0 0 44px rgba(114, 206, 255, 0.14),
+      inset 0 1px 0 rgba(255, 248, 224, 0.4);
+  }
+  50% {
+    box-shadow:
+      0 12px 34px rgba(4, 10, 26, 0.54),
+      0 0 36px rgba(255, 226, 148, 0.48),
+      0 0 64px rgba(128, 220, 255, 0.26),
+      inset 0 1px 0 rgba(255, 252, 236, 0.56);
+  }
 }
 
 .app-shell[data-entered='false'] .top-controls {
@@ -1187,6 +1373,21 @@ body {
     top: max(10px, env(safe-area-inset-top));
     right: max(10px, env(safe-area-inset-right));
     gap: 6px;
+  }
+
+  .nebula-corner-controls {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+  }
+
+  .nebula-entry-slot {
+    bottom: max(42px, calc(env(safe-area-inset-bottom) + 34px));
+  }
+
+  .nebula-enter-btn {
+    height: 46px;
+    padding: 0 26px;
+    font-size: 15px;
   }
 
   .pill-btn {

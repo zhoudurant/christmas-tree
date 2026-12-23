@@ -650,13 +650,23 @@ export class ParticleSystem3D {
       }
     }
 
-    // 1. Night stars & bokeh visibility
-    const starVis = 0.32 + 0.68 * Math.max(0, Math.min(1, state.skyNightProgress / 0.8));
+    // 1. Night stars & bokeh visibility (keep cosmic starfield vivid during nebula mode; soften terrestrial bokeh & snow)
+    const inNebulaVisual =
+      state.phase === 'nebula_blooming' || state.phase === 'nebula_active';
+    const nebulaSnowAtten = inNebulaVisual
+      ? 0.08
+      : Math.max(0.15, 1 - state.nebulaGatherProgress * 0.85);
+    const starVis = inNebulaVisual
+      ? 1.0
+      : 0.32 + 0.68 * Math.max(0, Math.min(1, state.skyNightProgress / 0.8));
     this.skyStarsMat.opacity = starVis * (0.76 + 0.16 * Math.sin(t * 2.1));
-    this.bokehMat.opacity = state.lightCharge * (0.28 + 0.06 * Math.sin(t * 1.4));
+    this.bokehMat.opacity =
+      state.lightCharge * (0.28 + 0.06 * Math.sin(t * 1.4)) * nebulaSnowAtten;
 
     // 2. Ambient 3D winter snowfall (delicate rotated snowflakes with depth-varied sizes)
-    const ambientGlobalAlpha = Math.min(0.96, 0.56 + state.snowRemaining * 0.30 + snowfallBoost * 0.24);
+    const ambientGlobalAlpha =
+      Math.min(0.96, 0.56 + state.snowRemaining * 0.30 + snowfallBoost * 0.24) *
+      nebulaSnowAtten;
     const speedMult = 1 + snowfallBoost * 0.85;
     const windX = state.swayVelocity * 0.016;
     for (let i = 0; i < AMBIENT_SNOW_COUNT; i++) {
