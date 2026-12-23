@@ -13,9 +13,9 @@
     />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.js" />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.wasm" />
-    <script type="module" crossorigin src="./assets/index-4BRXt83F.js"></script>
+    <script type="module" crossorigin src="./assets/index-CDW1nmks.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-vendor-CoxLJj_K.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-Qk0j4SHM.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-BP3xfsmX.css">
   </head>
   <body>
     <main
@@ -334,6 +334,23 @@
       <!-- Top-right translucent icon-only utility buttons -->
       <header class="top-controls" aria-label="场景控制">
         <button
+          id="gestureBtn"
+          class="pill-btn icon-only-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="开启摄像头手势识别"
+          title="开启或关闭摄像头手势控制（本地推理，不上传画面）"
+        >
+          <span class="pill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" />
+              <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" />
+              <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" />
+              <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+            </svg>
+          </span>
+        </button>
+        <button
           id="muteBtn"
           class="pill-btn icon-only-btn"
           type="button"
@@ -389,6 +406,32 @@
           <span class="nebula-enter-spark" aria-hidden="true">✦</span>
         </button>
       </div>
+
+      <!-- Subtle mirrored local webcam preview & 21-point hand skeleton overlay (only shown while gesture control is active) -->
+      <aside
+        class="gesture-cam-panel"
+        id="gestureCamPanel"
+        data-status="idle"
+        aria-label="摄像头手势预览"
+        aria-hidden="true"
+      >
+        <div class="gesture-cam-frame">
+          <video id="gestureVideo" class="gesture-cam-video" autoplay muted playsinline></video>
+          <canvas id="gestureCanvas" class="gesture-cam-canvas" width="240" height="180"></canvas>
+          <button
+            id="gestureCloseBtn"
+            class="gesture-cam-close"
+            type="button"
+            aria-label="关闭摄像头手势识别"
+            title="关闭摄像头"
+          >×</button>
+        </div>
+        <div class="gesture-cam-badge" id="gestureBadge">等待手势…</div>
+        <div class="gesture-cam-guide" aria-hidden="true">张手散开 · 握拳成树 · 捏合/比耶星波</div>
+      </aside>
+
+      <!-- Transient status toast for camera gesture cues & permission errors -->
+      <div class="gesture-toast" id="gestureToast" role="status" aria-live="polite" aria-hidden="true"></div>
 
       <!-- Bottom Music-Box Tactile Slider Dock -->
       <footer class="control-dock">
