@@ -226,7 +226,7 @@ export async function loadProceduralChristmasTreeAssembly(
 
   const plazaDeckGeo = new THREE.CylinderGeometry(4.42, 4.48, 0.16, 64);
   plazaDeckGeo.translate(0, -0.08, 0);
-  const snowfieldGeo = buildSculptedSnowfieldGeometry(4.41, 80, 28);
+  const snowfieldGeo = buildSculptedSnowfieldGeometry(4.41, 112, 40);
   const plinthProfile: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.73),
     new THREE.Vector2(4.72, -0.73),

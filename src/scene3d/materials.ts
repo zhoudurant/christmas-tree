@@ -9,11 +9,13 @@ export interface HolidayMaterialPalette {
 }
 
 /**
- * Adds infinite-resolution world-space snow micro-grain and subtle view-dependent diamond-dust
- * ice glints (strictly FP16-safe so mobile Safari never produces bloom artifacts).
+ * Adds physically inspired winter snowfield rendering:
+ * - Multi-scale world-space snowdrift wind shading & glacier-blue subsurface shadow troughs
+ * - Crisp micro-granular fresh powder snow texture at close inspection
+ * - View-dependent diamond-dust frost sparkles (strictly FP16-safe so mobile Safari never blooms)
  */
 function patchSnowfieldMaterial(mat: THREE.MeshPhysicalMaterial): void {
-  mat.customProgramCacheKey = () => 'plaza-snowfield-powder-v1';
+  mat.customProgramCacheKey = () => 'plaza-snowfield-powder-v2';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -53,31 +55,62 @@ function patchSnowfieldMaterial(mat: THREE.MeshPhysicalMaterial): void {
           p = fract(p * vec3(0.1031, 0.1030, 0.0973));
           p += dot(p, p.yxz + 33.33);
           return fract((p.xxy + p.yxx) * p.zyx);
+        }
+
+        float snowNoise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = snowHash31(vec3(i, 1.0));
+          float b = snowHash31(vec3(i + vec2(1.0, 0.0), 1.0));
+          float c = snowHash31(vec3(i + vec2(0.0, 1.0), 1.0));
+          float d = snowHash31(vec3(i + vec2(1.0, 1.0), 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Fine world-space snow powder grain + cool shadow tint on tilted snowdrift slopes
-        float microGrain = snowHash31(floor(vSnowWorldPos * 74.0));
-        float fineGrain = snowHash31(floor(vSnowWorldPos * 145.0));
-        float grainMix = (microGrain * 0.65 + fineGrain * 0.35) - 0.5;
         vec3 sNorm = normalize(vSnowWorldNormal);
-        float slopeCool = clamp(1.0 - sNorm.y, 0.0, 1.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.81, 0.93), slopeCool * 0.38);
-        diffuseColor.rgb *= 1.0 + grainMix * 0.055;`,
+        vec3 keyDir = normalize(vec3(0.42, 0.78, 0.52));
+        float driftFacing = clamp(dot(sNorm, keyDir), 0.0, 1.0);
+        float slopeTilt = clamp(1.0 - sNorm.y, 0.0, 1.0);
+
+        // Wind-carved sastrugi bands + soft pillowy snowbank contrast
+        float driftWave = snowNoise2(vSnowWorldPos.xz * 1.45 + vec2(0.4, -0.3)) * 0.65
+                        + snowNoise2(vSnowWorldPos.xz * 3.6 + vec2(3.1, 1.7)) * 0.35;
+        float heightCrest = smoothstep(0.02, 0.24, vSnowWorldPos.y);
+
+        // Crisp fresh-powder micro-grain (two spatial frequencies so close-ups look genuinely powdery)
+        float microGrain = snowHash31(floor(vSnowWorldPos * 58.0));
+        float fineGrain = snowHash31(floor(vSnowWorldPos * 136.0));
+        float grainMix = (microGrain * 0.60 + fineGrain * 0.40) - 0.5;
+
+        // Glacier-blue subsurface shadow tint in snow troughs & shaded slopes vs pure bright powder on crests
+        vec3 shadowIceBlue = vec3(0.58, 0.71, 0.88);
+        vec3 brightSnowCrest = vec3(0.95, 0.97, 1.00);
+        float troughMask = clamp((1.0 - driftFacing) * 0.55 + slopeTilt * 0.55 + (1.0 - heightCrest) * 0.28 + (0.55 - driftWave) * 0.38, 0.0, 1.0);
+        diffuseColor.rgb = mix(brightSnowCrest, shadowIceBlue, troughMask * 0.48);
+        diffuseColor.rgb *= 0.97 + heightCrest * 0.06 + grainMix * 0.085;`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Subtle view-dependent diamond-dust frost sparkles across fresh snow crystals
+        // View-dependent diamond-dust ice-crystal glints twinkling across fresh powder snow
         vec3 snowViewDir = normalize(cameraPosition - vSnowWorldPos);
-        vec3 crystalCell = floor(vSnowWorldPos * 46.0);
-        vec3 crystalRnd = snowHash33(crystalCell);
-        vec3 crystalNormal = normalize(vec3(crystalRnd.x - 0.5, 0.65 + crystalRnd.y * 0.85, crystalRnd.z - 0.5));
-        float glint = pow(max(0.0, dot(crystalNormal, snowViewDir)), 42.0);
-        float glintMask = step(0.92, crystalRnd.x) * smoothstep(0.35, 0.85, glint);
-        totalEmissiveRadiance += vec3(0.24, 0.27, 0.32) * glintMask;`,
+        vec3 halfVec = normalize(snowViewDir + normalize(vec3(0.42, 0.80, 0.52)));
+        vec3 cellA = floor(vSnowWorldPos * 42.0);
+        vec3 rndA = snowHash33(cellA);
+        vec3 facetNA = normalize(vec3(rndA.x - 0.5, 0.58 + rndA.y * 0.90, rndA.z - 0.5));
+        float glintA = pow(max(0.0, dot(facetNA, halfVec)), 52.0) * step(0.89, rndA.x);
+
+        vec3 cellB = floor(vSnowWorldPos * 88.0 + vec3(13.7));
+        vec3 rndB = snowHash33(cellB);
+        vec3 facetNB = normalize(vec3(rndB.x - 0.5, 0.62 + rndB.y * 0.85, rndB.z - 0.5));
+        float glintB = pow(max(0.0, dot(facetNB, snowViewDir)), 44.0) * step(0.92, rndB.y);
+
+        float glintTotal = smoothstep(0.22, 0.82, glintA) * 0.42 + smoothstep(0.28, 0.85, glintB) * 0.28;
+        totalEmissiveRadiance += vec3(0.75, 0.86, 1.0) * glintTotal;`,
       );
   };
   mat.needsUpdate = true;
@@ -94,16 +127,16 @@ export function createHolidayMaterialPalette(): HolidayMaterialPalette {
 
   const plazaSnow = new THREE.MeshPhysicalMaterial({
     map: plazaTex.colorMap,
-    bumpMap: plazaTex.bumpMap,
-    bumpScale: 0.055,
+    normalMap: plazaTex.normalMap,
+    normalScale: new THREE.Vector2(1.25, 1.25),
     roughnessMap: plazaTex.roughnessMap,
     roughness: 1.0,
     metalness: 0.0,
     clearcoat: 0.0,
-    sheen: 0.55,
-    sheenRoughness: 0.78,
-    sheenColor: new THREE.Color('#dcebff'),
-    envMapIntensity: 0.52,
+    sheen: 0.68,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color('#dceeff'),
+    envMapIntensity: 0.56,
   });
   patchSnowfieldMaterial(plazaSnow);
 
@@ -118,7 +151,7 @@ export function createHolidayMaterialPalette(): HolidayMaterialPalette {
   const allMaterials: THREE.Material[] = [brushedGold, plazaSnow, mahoganyWood];
   const allTextures: THREE.Texture[] = [
     plazaTex.colorMap,
-    plazaTex.bumpMap,
+    plazaTex.normalMap,
     plazaTex.roughnessMap,
   ];
 

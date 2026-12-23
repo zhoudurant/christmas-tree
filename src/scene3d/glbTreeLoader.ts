@@ -87,8 +87,8 @@ export function createGroundBounceTexture(): THREE.CanvasTexture {
  */
 export function buildSculptedSnowfieldGeometry(
   radius = 4.41,
-  radialSegs = 80,
-  ringSegs = 28,
+  radialSegs = 112,
+  ringSegs = 40,
 ): THREE.BufferGeometry {
   const smoothstep = (e0: number, e1: number, x: number): number => {
     const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
@@ -99,26 +99,36 @@ export function buildSculptedSnowfieldGeometry(
     const r = Math.hypot(x, z);
     if (r >= radius) return 0;
 
-    // Multi-frequency organic wind-sculpted winter snowdrifts
-    const w1 = Math.sin(x * 0.92 + z * 0.45 + 0.6) * Math.cos(z * 0.78 - x * 0.32);
-    const w2 = Math.sin(x * 1.85 - z * 1.35 + 1.4) * 0.52;
-    const w3 = Math.cos(x * 3.1 + z * 2.6 + 0.3) * 0.24;
-    let h = 0.072 + w1 * 0.044 + w2 * 0.024 + w3 * 0.012;
+    // Expressive, sculpted winter snowdrifts (rolling dunes + wind-carved sastrugi ridges + soft pillows)
+    const w1 = Math.sin(x * 0.78 + z * 0.48 + 0.5) * Math.cos(z * 0.68 - x * 0.36 + 0.3);
+    const w2 = Math.sin(x * 1.55 - z * 1.22 + 1.4) * 0.55;
+    const w3 = Math.cos(x * 2.85 + z * 2.35 + 0.4) * 0.26;
+    const w4 = Math.sin(x * 5.2 - z * 4.4) * 0.08;
+    let h = 0.145 + w1 * 0.105 + w2 * 0.056 + w3 * 0.024 + w4 * 0.012;
 
-    // Gentle snowbank swell along the outer perimeter, then taper neatly to 0 at the brass collar
-    const outerBank = smoothstep(2.6, 3.85, r) * (1 - smoothstep(3.92, radius, r));
-    h += outerBank * 0.045;
-    const rimTaper = 1 - smoothstep(radius - 0.34, radius, r);
+    // Lush pillowy outer snowbank framing the diorama perimeter, softly curling down to the brass rim
+    const outerBank = smoothstep(2.35, 3.65, r) * (1 - smoothstep(3.88, radius, r));
+    h += outerBank * 0.125;
+    // Extra gentle foreground & flank snowdrifts visible right from the hero front view
+    const frontLeftDrift = Math.exp(-((x + 2.65) * (x + 2.65) * 0.45 + (z - 2.05) * (z - 2.05) * 0.55)) * 0.18;
+    const frontRightDrift = Math.exp(-((x - 1.15) * (x - 1.15) * 0.52 + (z - 2.75) * (z - 2.75) * 0.62)) * 0.16;
+    const backRightDrift = Math.exp(-((x - 2.85) * (x - 2.85) * 0.42 + (z + 1.35) * (z + 1.35) * 0.48)) * 0.22;
+    const backLeftDrift = Math.exp(-((x + 2.85) * (x + 2.85) * 0.42 + (z + 1.75) * (z + 1.75) * 0.48)) * 0.21;
+    h += frontLeftDrift + frontRightDrift + backRightDrift + backLeftDrift;
+
+    const rimTaper = 1 - smoothstep(radius - 0.36, radius, r);
     h *= rimTaper;
 
-    // Smooth clearance pads under the tree/archway entrance and giant bear gift box
-    const dTree = Math.hypot((x + 0.88) / 1.92, (z - 0.30) / 1.65);
-    const treeClear = smoothstep(0.68, 1.18, dTree);
-    const dBear = Math.hypot((x - 1.86) / 0.94, (z - 1.04) / 0.88);
-    const bearClear = smoothstep(0.66, 1.22, dBear);
-    const clearMask = treeClear * bearClear;
+    // Smooth clearance pads under the concentric tree pavilion/mini-trees and giant bear gift box
+    const dTree = Math.hypot((x + 0.88) / 2.28, (z + 0.30) / 2.22);
+    const treeClear = smoothstep(0.72, 1.24, dTree);
+    const dArchApron = Math.hypot((x + 0.88) / 1.25, (z - 0.95) / 0.95);
+    const archClear = smoothstep(0.70, 1.20, dArchApron);
+    const dBear = Math.hypot((x - 1.72) / 1.02, (z - 0.88) / 0.96);
+    const bearClear = smoothstep(0.68, 1.24, dBear);
+    const clearMask = treeClear * archClear * bearClear;
 
-    return 0.002 * rimTaper + Math.max(0, h) * clearMask;
+    return 0.004 * rimTaper + Math.max(0, h) * clearMask;
   };
 
   const vertCount = (ringSegs + 1) * (radialSegs + 1);
