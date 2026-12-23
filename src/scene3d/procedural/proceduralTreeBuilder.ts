@@ -8,6 +8,7 @@ import {
   createGlbEffectUniforms,
   createHolidayDepthMaterial,
   patchGlbMaterialWithHolidayEffects,
+  patchMaterialWithStardustDissolve,
 } from '../glbShaders';
 import {
   buildSculptedSnowfieldGeometry,
@@ -288,21 +289,6 @@ export async function loadProceduralChristmasTreeAssembly(
   if (mergedBrassGeo) geometries.push(mergedBrassGeo);
   if (mergedSnowPlinthGeo) geometries.push(mergedSnowPlinthGeo);
 
-  if (mergedSnowPlinthGeo) {
-    const snowPlinth = new THREE.Mesh(mergedSnowPlinthGeo, palette.plazaSnow);
-    snowPlinth.receiveShadow = true;
-    plinthGroup.add(snowPlinth);
-  }
-
-  const woodBase = new THREE.Mesh(woodBaseGeo, palette.mahoganyWood);
-  woodBase.receiveShadow = true;
-  plinthGroup.add(woodBase);
-
-  if (mergedBrassGeo) {
-    const brassCollars = new THREE.Mesh(mergedBrassGeo, palette.brushedGold);
-    plinthGroup.add(brassCollars);
-  }
-
   // =========================================================================
   // 2. PROCEDURAL CHRISTMAS TREE MODULES (EXACT MEASURED COORDINATE CONTRACT)
   // =========================================================================
@@ -323,6 +309,30 @@ export async function loadProceduralChristmasTreeAssembly(
   const uniforms = createGlbEffectUniforms(treeAxisX, treeAxisZ, treeHeight, bearZoneX);
   const sharedDepthMat = createHolidayDepthMaterial(uniforms);
   materials.push(sharedDepthMat);
+
+  // Clone plinth materials locally & attach skinning-safe stardust dissolve so the snowfield & base dissolve with the tree
+  const snowPlinthMat = palette.plazaSnow.clone();
+  const woodBaseMat = palette.mahoganyWood.clone();
+  const brassPlinthMat = palette.brushedGold.clone();
+  patchMaterialWithStardustDissolve(snowPlinthMat, uniforms, 'plinth-snow-dissolve-v1');
+  patchMaterialWithStardustDissolve(woodBaseMat, uniforms, 'plinth-wood-dissolve-v1');
+  patchMaterialWithStardustDissolve(brassPlinthMat, uniforms, 'plinth-brass-dissolve-v1');
+  materials.push(snowPlinthMat, woodBaseMat, brassPlinthMat);
+
+  if (mergedSnowPlinthGeo) {
+    const snowPlinth = new THREE.Mesh(mergedSnowPlinthGeo, snowPlinthMat);
+    snowPlinth.receiveShadow = true;
+    plinthGroup.add(snowPlinth);
+  }
+
+  const woodBase = new THREE.Mesh(woodBaseGeo, woodBaseMat);
+  woodBase.receiveShadow = true;
+  plinthGroup.add(woodBase);
+
+  if (mergedBrassGeo) {
+    const brassCollars = new THREE.Mesh(mergedBrassGeo, brassPlinthMat);
+    plinthGroup.add(brassCollars);
+  }
 
   const snowSurfaceSamples = new Map<SnowPatchId, THREE.Vector3[]>();
   for (const id of ALL_SNOW_PATCH_IDS) {
@@ -561,7 +571,7 @@ export async function loadProceduralChristmasTreeAssembly(
           metalness: isSkinned ? Math.min(m.metalness, 0.04) : m.metalness,
           envMapIntensity: 0.92,
         });
-        // Preserve native Three.js USE_SKINNING vertex deformation for rigged Blender bears (no snow/sway patch needed!)
+        // Preserve native Three.js USE_SKINNING vertex deformation for rigged Blender bears while still supporting stardust dissolve!
         if (!isSkinned || enableSnow) {
           patchGlbMaterialWithHolidayEffects(phys, uniforms, {
             enableSnow,
@@ -571,6 +581,8 @@ export async function loadProceduralChristmasTreeAssembly(
             cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
             materialRole: 'plush-bear',
           });
+        } else {
+          patchMaterialWithStardustDissolve(phys, uniforms, 'skinned-bear-stardust-dissolve-v1');
         }
         return phys;
       });

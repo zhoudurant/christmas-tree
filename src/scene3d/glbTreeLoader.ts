@@ -7,6 +7,7 @@ import {
   createGlbEffectUniforms,
   createHolidayDepthMaterial,
   patchGlbMaterialWithHolidayEffects,
+  patchMaterialWithStardustDissolve,
   type GlbEffectUniforms,
 } from './glbShaders';
 import type { HolidayMaterialPalette } from './materials';
@@ -933,32 +934,37 @@ export async function loadGlbChristmasTreeAssembly(
     snowMoundGeo,
   );
 
-  const plazaDeck = new THREE.Mesh(plazaDeckGeo, palette.plazaSnow);
+  const snowPlinthMat = palette.plazaSnow.clone();
+  const woodBaseMat = palette.mahoganyWood.clone();
+  const brassPlinthMat = palette.brushedGold.clone();
+  materials.push(snowPlinthMat, woodBaseMat, brassPlinthMat);
+
+  const plazaDeck = new THREE.Mesh(plazaDeckGeo, snowPlinthMat);
   plazaDeck.position.y = -0.08;
   plazaDeck.receiveShadow = true;
   plinthGroup.add(plazaDeck);
 
   // Continuous sculpted 3D undulating snowfield blanket hugging the music-box plinth top
-  const snowfield = new THREE.Mesh(snowfieldGeo, palette.plazaSnow);
+  const snowfield = new THREE.Mesh(snowfieldGeo, snowPlinthMat);
   snowfield.position.y = 0.0;
   snowfield.receiveShadow = true;
   plinthGroup.add(snowfield);
 
-  const woodBase = new THREE.Mesh(woodBaseGeo, palette.mahoganyWood);
+  const woodBase = new THREE.Mesh(woodBaseGeo, woodBaseMat);
   woodBase.receiveShadow = true;
   plinthGroup.add(woodBase);
 
-  const topBrass = new THREE.Mesh(brassRingTopGeo, palette.brushedGold);
+  const topBrass = new THREE.Mesh(brassRingTopGeo, brassPlinthMat);
   topBrass.rotation.x = Math.PI / 2;
   topBrass.position.y = -0.19;
   plinthGroup.add(topBrass);
 
-  const midBrass = new THREE.Mesh(brassRingMidGeo, palette.brushedGold);
+  const midBrass = new THREE.Mesh(brassRingMidGeo, brassPlinthMat);
   midBrass.rotation.x = Math.PI / 2;
   midBrass.position.y = -0.565;
   plinthGroup.add(midBrass);
 
-  const botBrass = new THREE.Mesh(brassRingBottomGeo, palette.brushedGold);
+  const botBrass = new THREE.Mesh(brassRingBottomGeo, brassPlinthMat);
   botBrass.rotation.x = Math.PI / 2;
   botBrass.position.y = -0.69;
   plinthGroup.add(botBrass);
@@ -972,7 +978,7 @@ export async function loadGlbChristmasTreeAssembly(
     { x: 2.75, z: -0.55, sx: 0.95, sy: 0.15, sz: 0.74 },
   ];
   for (const spec of snowMoundSpecs) {
-    const mound = new THREE.Mesh(snowMoundGeo, palette.plazaSnow);
+    const mound = new THREE.Mesh(snowMoundGeo, snowPlinthMat);
     mound.position.set(spec.x, -0.01, spec.z);
     mound.scale.set(spec.sx, spec.sy, spec.sz);
     mound.receiveShadow = true;
@@ -1096,6 +1102,10 @@ export async function loadGlbChristmasTreeAssembly(
   const sharedDepthMat = createHolidayDepthMaterial(uniforms);
   materials.push(sharedDepthMat);
 
+  patchMaterialWithStardustDissolve(snowPlinthMat, uniforms, 'plinth-snow-dissolve-v1');
+  patchMaterialWithStardustDissolve(woodBaseMat, uniforms, 'plinth-wood-dissolve-v1');
+  patchMaterialWithStardustDissolve(brassPlinthMat, uniforms, 'plinth-brass-dissolve-v1');
+
   const texAniso = assets.isMobile ? 2 : 8;
 
   glbScene.traverse((obj) => {
@@ -1199,7 +1209,7 @@ export async function loadGlbChristmasTreeAssembly(
   // Brushed-gold coaster cap covering any tiny excised foot scar on top of the circular pedestal
   const pedCapGeo = new THREE.CylinderGeometry(0.28, 0.295, 0.022, 32);
   geometries.push(pedCapGeo);
-  const pedCap = new THREE.Mesh(pedCapGeo, palette.brushedGold);
+  const pedCap = new THREE.Mesh(pedCapGeo, brassPlinthMat);
   pedCap.position.set(treeAxisX + 0.09, 0.196, 1.4);
   pedCap.receiveShadow = true;
   root.add(pedCap);
@@ -1240,6 +1250,8 @@ export async function loadGlbChristmasTreeAssembly(
       } else if (geo.attributes.position) {
         totalTriangles += Math.round(geo.attributes.position.count / 3);
       }
+      const isSkinned = (obj as THREE.SkinnedMesh).isSkinnedMesh === true;
+      if (isSkinned) obj.frustumCulled = false;
       const isArrayMat = Array.isArray(obj.material);
       const matList = isArrayMat ? (obj.material as THREE.Material[]) : [obj.material as THREE.Material];
       const nextMats = matList.map((m) => {
@@ -1254,14 +1266,18 @@ export async function loadGlbChristmasTreeAssembly(
           clearcoat: 0.0,
           envMapIntensity: 0.92,
         });
-        patchGlbMaterialWithHolidayEffects(phys, uniforms, {
-          enableSnow,
-          enableTextureLights: false,
-          enableSway: false,
-          snowStrength: enableSnow ? 0.92 : 0,
-          cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
-          materialRole: 'plush-bear',
-        });
+        if (!isSkinned || enableSnow) {
+          patchGlbMaterialWithHolidayEffects(phys, uniforms, {
+            enableSnow,
+            enableTextureLights: false,
+            enableSway: false,
+            snowStrength: enableSnow ? 0.92 : 0,
+            cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
+            materialRole: 'plush-bear',
+          });
+        } else {
+          patchMaterialWithStardustDissolve(phys, uniforms, 'skinned-bear-stardust-dissolve-v1');
+        }
         return phys;
       });
       obj.material = isArrayMat ? nextMats : nextMats[0]!;

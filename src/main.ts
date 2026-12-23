@@ -13,7 +13,7 @@ import {
   type CameraGestureStatus,
 } from './gesture/cameraGestureService';
 import type { GestureOutput } from './gesture/gestureController';
-import type { NebulaGestureFieldInput } from './scene3d/nebulaTree3d';
+import type { NebulaGestureFieldInput, NebulaShapeId } from './scene3d/nebulaTree3d';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import {
   createInitialGiftWrapState,
@@ -96,6 +96,10 @@ async function bootstrap(): Promise<void> {
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
   const nebulaEnterBtn = requireElement<HTMLButtonElement>('nebulaEnterBtn');
   const nebulaExitBtn = requireElement<HTMLButtonElement>('nebulaExitBtn');
+  const nebulaGestureLegend = requireElement<HTMLElement>('nebulaGestureLegend');
+  const legendChips = Array.from(
+    nebulaGestureLegend.querySelectorAll<HTMLButtonElement>('.legend-chip[data-shape]'),
+  );
   const snowResetOverlay = requireElement<HTMLElement>('snowResetOverlay');
   const snowResetVeil = requireElement<HTMLElement>('snowResetVeil');
 
@@ -455,8 +459,21 @@ async function bootstrap(): Promise<void> {
   let lastNightAttr = '';
   let lastNebulaGatherAttr = '';
   let lastNebulaParticlesAttr = '';
+  let lastNebulaShapeAttr: NebulaShapeId = 'tree';
   let lastGestureStatusAttr = 'idle';
+  let autoCameraRequestedInCycle = false;
   let lastModelReady = '';
+
+  const syncNebulaShapeUi = (shape: NebulaShapeId): void => {
+    lastNebulaShapeAttr = shape;
+    appShell.dataset.nebulaShape = shape;
+    for (const chip of legendChips) {
+      const isMatch = chip.dataset.shape === shape;
+      chip.dataset.active = String(isMatch);
+      chip.setAttribute('aria-pressed', String(isMatch));
+    }
+  };
+  syncNebulaShapeUi('tree');
   let lastDrawCalls = '';
   let lastTriangles = '';
   let lastSnappedBulbs = '';
@@ -498,6 +515,21 @@ async function bootstrap(): Promise<void> {
       nebulaExitBtn.disabled = !canExitNebula;
       nebulaExitBtn.tabIndex = canExitNebula ? 0 : -1;
       nebulaExitBtn.setAttribute('aria-hidden', String(!canExitNebula));
+
+      nebulaGestureLegend.setAttribute('aria-hidden', String(!canExitNebula));
+      for (const chip of legendChips) {
+        chip.disabled = !canExitNebula;
+        chip.tabIndex = canExitNebula ? 0 : -1;
+      }
+
+      // Auto-request webcam when "进入星云" appears so users don't need to toggle manually
+      if (canEnterNebula && !autoCameraRequestedInCycle && gestureService.getStatus() === 'idle') {
+        autoCameraRequestedInCycle = true;
+        void gestureService.start();
+      }
+      if (next.phase === 'snow_covered' || next.phase === 'lit_complete') {
+        autoCameraRequestedInCycle = false;
+      }
 
       // Lock bottom slider during singularity hold & immersed nebula viewing; restore cleanly in realistic scene
       if (!snowWipeActive) {
@@ -574,8 +606,12 @@ async function bootstrap(): Promise<void> {
     const res = applyNebulaAction(state, action);
     if (res.state === state) return false;
     state = res.state;
-    if (action.kind === 'exit_nebula') {
+    if (action.kind === 'enter_nebula') {
+      stage.setNebulaShape('tree', true);
+      syncNebulaShapeUi('tree');
+    } else if (action.kind === 'exit_nebula') {
       slider.reset();
+      autoCameraRequestedInCycle = false;
     }
     if (res.events.length > 0) {
       stage.ingestEvents(res.events, state);
@@ -584,6 +620,20 @@ async function bootstrap(): Promise<void> {
     syncDomHud(state);
     return true;
   };
+
+  const applyNebulaShapeSelection = (shape: NebulaShapeId): void => {
+    if (state.phase !== 'nebula_blooming' && state.phase !== 'nebula_active') return;
+    stage.setNebulaShape(shape);
+    syncNebulaShapeUi(shape);
+  };
+
+  for (const chip of legendChips) {
+    chip.addEventListener('click', () => {
+      const shape = chip.dataset.shape as NebulaShapeId | undefined;
+      if (!shape) return;
+      applyNebulaShapeSelection(shape);
+    });
+  }
 
   nebulaEnterBtn.addEventListener('click', () => {
     sound.unlock();
@@ -662,20 +712,22 @@ async function bootstrap(): Promise<void> {
     }
     gestureActiveFistGather = false;
 
-    // 2. At singularity_ready, opening palm (five) or pinch/ok triggers the 26,000-particle nebula bloom!
+    // 2. At singularity_ready, opening palm (five) wakes the 26,000-particle Christmas tree directly!
     if (state.phase === 'singularity_ready') {
       if (out.label === 'five' || out.label === 'pinch' || out.label === 'ok') {
         sound.unlock();
         syncMuteButton();
         if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('星云已由手势唤醒 · 张手散开 / 握拳成树', 2800);
+          showGestureToast('星云已唤醒 · 握拳星核 / 张开圣诞树', 2800);
         }
       }
       lastGestureHandCx = null;
       return;
     }
 
-    // 3. Inside 26,000-particle nebula mode: full hand force-field + galaxy spread + 360° orbit control
+    // 3. Inside 26,000-particle nebula mode:
+    //    ✊ fist -> core (星核), 🖐 five -> tree (圣诞树), ✌️ two -> galaxy (旋涡银河),
+    //    👌 ok/pinch -> heart (立体爱心), ☝️ point -> flake (冰晶雪花)
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
       const useTip = out.label === 'point';
       const nx = useTip ? out.tipX : out.cx;
@@ -686,7 +738,7 @@ async function bootstrap(): Promise<void> {
         z: 1.5,
       };
 
-      // Smooth horizontal palm movement gently orbits the 360° nebula tree
+      // Smooth horizontal palm movement gently orbits the 360° nebula sculpture
       if (lastGestureHandCx !== null) {
         const dx = out.cx - lastGestureHandCx;
         if (Math.abs(dx) > 0.0025 && Math.abs(dx) < 0.25) {
@@ -696,44 +748,61 @@ async function bootstrap(): Promise<void> {
       lastGestureHandCx = out.cx;
 
       const now = performance.now();
-      if (out.label === 'five') {
+      if (out.label === 'fist') {
+        if (lastNebulaShapeAttr !== 'core') syncNebulaShapeUi('core');
         stage.setNebulaGestureField({
-          spread: 1,
+          shape: 'core',
           handPos: worldHandPos,
-          handActive: 0.9,
-          handMode: 1,
-          handPower: 0.95,
-          curl: 1.15,
-        });
-      } else if (out.label === 'fist') {
-        stage.setNebulaGestureField({
-          spread: 0,
-          handPos: worldHandPos,
-          handActive: 0.68,
+          handActive: 0.55,
           handMode: 2,
-          handPower: 0.72,
-          curl: -0.42,
+          handPower: 0.65,
+          curl: -0.6,
+        });
+      } else if (out.label === 'five') {
+        if (lastNebulaShapeAttr !== 'tree') syncNebulaShapeUi('tree');
+        stage.setNebulaGestureField({
+          shape: 'tree',
+          handPos: worldHandPos,
+          handActive: 0.72,
+          handMode: 1,
+          handPower: 0.68,
+          curl: 0.45,
+        });
+      } else if (out.label === 'two') {
+        if (lastNebulaShapeAttr !== 'galaxy') syncNebulaShapeUi('galaxy');
+        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
+        if (canPulse) lastGesturePulseMs = now;
+        stage.setNebulaGestureField({
+          shape: 'galaxy',
+          handPos: worldHandPos,
+          handActive: 0.85,
+          handMode: 1,
+          handPower: 0.88,
+          curl: 1.1,
+          triggerPulseAt: canPulse ? worldHandPos : null,
+        });
+      } else if (out.label === 'ok' || out.label === 'pinch') {
+        if (lastNebulaShapeAttr !== 'heart') syncNebulaShapeUi('heart');
+        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
+        if (canPulse) lastGesturePulseMs = now;
+        stage.setNebulaGestureField({
+          shape: 'heart',
+          handPos: worldHandPos,
+          handActive: 0.65,
+          handMode: 1,
+          handPower: 0.62,
+          curl: 0.35,
+          triggerPulseAt: canPulse ? worldHandPos : null,
         });
       } else if (out.label === 'point') {
+        if (lastNebulaShapeAttr !== 'flake') syncNebulaShapeUi('flake');
         stage.setNebulaGestureField({
+          shape: 'flake',
           handPos: worldHandPos,
-          handActive: 0.88,
+          handActive: 0.82,
           handMode: 1,
-          handPower: 0.78,
-          curl: 0.22,
-        });
-      } else if (out.label === 'two' || out.label === 'ok' || out.label === 'pinch') {
-        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
-        if (canPulse) {
-          lastGesturePulseMs = now;
-        }
-        stage.setNebulaGestureField({
-          handPos: worldHandPos,
-          handActive: 0.75,
-          handMode: 1,
-          handPower: 0.85,
-          curl: 0.75,
-          triggerPulseAt: canPulse ? worldHandPos : null,
+          handPower: 0.72,
+          curl: 0.25,
         });
       }
     }

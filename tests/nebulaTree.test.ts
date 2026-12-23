@@ -11,15 +11,19 @@ describe('26,000-particle Christmas nebula tree geometry guardrails', () => {
     expect(NEBULA_PARTICLE_COUNT).toBe(26000);
     expect(data.aTree.length).toBe(26000 * 3);
     expect(data.aShapeA.length).toBe(26000 * 3);
+    expect(data.aHeart.length).toBe(26000 * 3);
+    expect(data.aFlake.length).toBe(26000 * 3);
     expect(data.aColor.length).toBe(26000 * 3);
     expect(data.aSize.length).toBe(26000);
     expect(data.aSeed.length).toBe(26000);
     expect(data.aKind.length).toBe(26000);
 
-    // Every generated coordinate & color component must be finite
+    // Every generated coordinate & color component across all 5 shapes must be finite
     for (let i = 0; i < data.aTree.length; i++) {
       expect(Number.isFinite(data.aTree[i])).toBe(true);
       expect(Number.isFinite(data.aShapeA[i])).toBe(true);
+      expect(Number.isFinite(data.aHeart[i])).toBe(true);
+      expect(Number.isFinite(data.aFlake[i])).toBe(true);
       expect(Number.isFinite(data.aColor[i])).toBe(true);
     }
 

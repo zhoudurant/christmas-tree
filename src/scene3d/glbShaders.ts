@@ -502,3 +502,89 @@ export function patchGlbMaterialWithHolidayEffects(
 
   material.needsUpdate = true;
 }
+
+const SKIN_SAFE_DISSOLVE_NOISE = /* glsl */ `
+uniform float uDissolve;
+uniform float uTime;
+uniform float uTreeHeight;
+varying vec3 vDissolveWorldPos;
+
+float hash31D(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(
+      mix(hash31D(i + vec3(0,0,0)), hash31D(i + vec3(1,0,0)), f.x),
+      mix(hash31D(i + vec3(0,1,0)), hash31D(i + vec3(1,1,0)), f.x),
+      f.y
+    ),
+    mix(
+      mix(hash31D(i + vec3(0,0,1)), hash31D(i + vec3(1,0,1)), f.x),
+      mix(hash31D(i + vec3(0,1,1)), hash31D(i + vec3(1,1,1)), f.x),
+      f.y
+    ),
+    f.z
+  );
+}
+
+float fbmDissolve(vec3 p) {
+  return 0.58 * valueNoise3D(p)
+       + 0.28 * valueNoise3D(p * 2.17 + vec3(7.1, 3.4, 5.2))
+       + 0.14 * valueNoise3D(p * 4.53 + vec3(1.9, 9.7, 2.3));
+}
+`;
+
+/**
+ * Skinning-safe stardust dissolve shader patch for rigged SkinnedMesh bears and the snowy
+ * music-box plinth. Leaves Three.js native USE_SKINNING and project_vertex untouched while
+ * dissolving the mesh in exact lockstep with the tree during nebula gathering.
+ */
+export function patchMaterialWithStardustDissolve(
+  material: THREE.MeshStandardMaterial,
+  uniforms: GlbEffectUniforms,
+  cacheKey: string,
+): void {
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vDissolveWorldPos;`)
+      .replace(
+        '#include <project_vertex>',
+        `
+        vec4 dissolveWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          dissolveWp = instanceMatrix * dissolveWp;
+        #endif
+        dissolveWp = modelMatrix * dissolveWp;
+        vDissolveWorldPos = dissolveWp.xyz;
+        #include <project_vertex>
+        `,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${SKIN_SAFE_DISSOLVE_NOISE}`)
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        if (uDissolve > 0.002) {
+          float dNoise = fbmDissolve(vDissolveWorldPos * 2.15 + vec3(0.0, uTime * 0.12, 0.0));
+          float hFracD = clamp(max(0.0, vDissolveWorldPos.y) / max(uTreeHeight, 0.001), 0.0, 1.0);
+          float dissolveField = dNoise * 0.62 + (1.0 - hFracD) * 0.38;
+          float cut = uDissolve * 1.18;
+          if (dissolveField < cut) discard;
+          float rim = 1.0 - smoothstep(cut, cut + 0.14, dissolveField);
+          gl_FragColor.rgb += vec3(1.45, 1.15, 0.58) * rim * (0.65 + 0.65 * uDissolve);
+        }
+        #include <dithering_fragment>
+        `,
+      );
+  };
+  material.needsUpdate = true;
+}

@@ -198,12 +198,12 @@ export function classifyHandLandmarks(
 
 export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   none: '等待手势…',
-  five: '五指张开 · 散开星云',
-  fist: '握拳 · 聚拢星树',
-  point: '单指指向 · 星尘涟漪',
-  two: '比耶 · 星尘冲击波',
-  pinch: '捏合 · 奇点跃迁',
-  ok: 'OK · 星尘脉冲',
+  fist: '✊ 握拳 · 星核形态',
+  five: '🖐 张开 · 圣诞树形态',
+  two: '✌️ 比耶 · 旋涡银河',
+  pinch: '👌 捏合 · 立体爱心',
+  ok: '👌 OK · 立体爱心',
+  point: '☝️ 单指 · 冰晶雪花',
 };
 
 /**

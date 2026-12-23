@@ -32,6 +32,7 @@ import {
   NEBULA_SINGULARITY_CENTER,
   NebulaChristmasTree3D,
   type NebulaGestureFieldInput,
+  type NebulaShapeId,
 } from './nebulaTree3d';
 import { ParticleSystem3D } from './particles3d';
 import { createSnowCrystal3D, type SnowCrystal3D } from './snowflakeCrystal';
@@ -133,30 +134,25 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     if (uReady < 0.5 || uOpacity <= 0.004) discard;
 
-    // Flip X when viewing the inside (BackSide) of the panoramic cylinder so the museum matches the original orientation
+    // Flip X when viewing the inside (BackSide) of the panoramic cylinder
     vec2 uv = vec2(1.0 - vUv.x, vUv.y);
     vec4 tex = texture2D(uMap, uv);
     vec3 col = tex.rgb;
 
-    // Preserve and warmly lift the cozy amber-lit arched doors & windows of Shanxia Art Museum as night falls
-    float warmMask =
-      smoothstep(0.06, 0.22, col.r - col.b) *
-      smoothstep(0.14, 0.42, col.r) *
-      (1.0 - smoothstep(0.46, 0.62, uv.y));
+    // Detect luminous Nordic aurora curtains (emerald/cyan/violet bands in the upper sky)
+    float auroraMask =
+      smoothstep(0.05, 0.22, max(col.g, col.b) - col.r * 0.65) *
+      smoothstep(0.24, 0.48, uv.y);
 
-    // Gently lower background luminance behind the foreground 3D tree so the tree & bears remain the hero focus
-    float bgDim = mix(0.68, 0.46, uNight);
-    vec3 nightTint = mix(vec3(0.86, 0.92, 1.06), vec3(0.72, 0.82, 1.04), uNight);
-    vec3 litCol = col * bgDim * nightTint;
+    // Keep distant mountains & frozen lake serene while letting emerald aurora shimmer naturally behind the tree
+    float bgDim = mix(0.84, 0.72, uNight);
+    vec3 litCol = col * bgDim;
+    litCol += col * vec3(0.18, 0.36, 0.28) * auroraMask * (0.35 + 0.45 * uNight + 0.25 * uLight);
 
-    // Warm golden museum window glow swells in harmony with the illuminated Christmas tree
-    vec3 windowBoost = col * vec3(1.42, 1.18, 0.82) * (0.45 + 0.62 * uLight);
-    litCol = mix(litCol, litCol + windowBoost, warmMask * 0.85);
-
-    // Seamless radial/vertical feathering: top melts invisibly into the live 3D starry night sky dome
-    float topFade = 1.0 - smoothstep(0.64, 0.95, uv.y);
+    // Seamless vertical & side feathering so top merges cleanly into the 3D starry night sky dome
+    float topFade = 1.0 - smoothstep(0.74, 0.98, uv.y);
     float bottomFade = smoothstep(0.0, 0.08, uv.y);
-    float sideFade = smoothstep(0.0, 0.11, uv.x) * (1.0 - smoothstep(0.89, 1.0, uv.x));
+    float sideFade = smoothstep(0.0, 0.10, uv.x) * (1.0 - smoothstep(0.90, 1.0, uv.x));
     float alpha = topFade * bottomFade * sideFade * uOpacity;
     if (alpha <= 0.004) discard;
 
@@ -344,15 +340,15 @@ export class ChristmasTree3DStage {
       depthWrite: false,
     });
     this.backdropMesh = new THREE.Mesh(this.backdropGeo, this.backdropMat);
-    this.backdropMesh.position.set(0, 5.4, 0);
-    // Subtle yaw offset frames the red-roofed white museum & bell tower gracefully beside the foreground Christmas tree
-    this.backdropMesh.rotation.y = -0.14;
+    this.backdropMesh.position.set(0, 4.6, 0);
+    // Centered symmetric framing lets the emerald aurora ribbons arch majestically above the Christmas tree
+    this.backdropMesh.rotation.y = 0;
     this.backdropMesh.renderOrder = -2;
     this.scene.add(this.backdropMesh);
 
     const texLoader = new THREE.TextureLoader();
     texLoader.load(
-      './textures/shanxia-backdrop.webp',
+      './textures/nordic-aurora-backdrop.webp',
       (tex) => {
         if (this.controlsAbortController.signal.aborted) {
           tex.dispose();
@@ -815,6 +811,14 @@ export class ChristmasTree3DStage {
     this.nebulaTree.setGestureField(input);
   }
 
+  public setNebulaShape(shape: NebulaShapeId, immediate = false): void {
+    this.nebulaTree.setShape(shape, immediate);
+  }
+
+  public getNebulaShape(): NebulaShapeId {
+    return this.nebulaTree.getActiveShape();
+  }
+
   public nudgeNebulaOrbitFromGesture(deltaAzimuthRad: number): void {
     if (!this.nebulaOrbitFree || !Number.isFinite(deltaAzimuthRad)) return;
     this.cameraRig.targetAzimuth += deltaAzimuthRad;
@@ -1009,6 +1013,7 @@ export class ChristmasTree3DStage {
     this.lastPhaseInRender = state.phase;
 
     if (enteringNebulaNow) {
+      this.nebulaTree.setShape('tree', true);
       this.nebulaTree.triggerShockwaveAtSingularity();
       // Gently re-center camera framing for the centered 26,000-particle Christmas tree
       this.customCameraFocus = null;

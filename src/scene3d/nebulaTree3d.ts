@@ -8,7 +8,18 @@ const TREE_R = 2.68;
 const STAR_R = 0.48;
 const TIERS = 7;
 
+export type NebulaShapeId = 'core' | 'tree' | 'galaxy' | 'heart' | 'flake';
+
+export const NEBULA_SHAPE_INDEX: Readonly<Record<NebulaShapeId, number>> = {
+  core: 0,
+  tree: 1,
+  galaxy: 2,
+  heart: 3,
+  flake: 4,
+};
+
 export interface NebulaGestureFieldInput {
+  readonly shape?: NebulaShapeId;
   readonly spread?: number;
   readonly handPos?: { readonly x: number; readonly y: number; readonly z: number };
   readonly handActive?: number;
@@ -22,6 +33,8 @@ export interface NebulaParticleAttributesData {
   readonly count: number;
   readonly aTree: Float32Array;
   readonly aShapeA: Float32Array;
+  readonly aHeart: Float32Array;
+  readonly aFlake: Float32Array;
   readonly aColor: Float32Array;
   readonly aSize: Float32Array;
   readonly aSeed: Float32Array;
@@ -57,11 +70,43 @@ export function buildNebulaParticleAttributes(
 
   const aTree = new Float32Array(n * 3);
   const aShapeA = new Float32Array(n * 3);
+  const aHeart = new Float32Array(n * 3);
+  const aFlake = new Float32Array(n * 3);
   const aColor = new Float32Array(n * 3);
   const aSize = new Float32Array(n);
   const aSeed = new Float32Array(n);
   const aKind = new Float32Array(n);
   const kindCounts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+  // Build dendritic 6-arm crystal snowflake segments (in XY plane centered at origin)
+  const flakeSegments: Array<readonly [number, number, number, number, number]> = [];
+  const pushFlakeSeg = (x1: number, y1: number, x2: number, y2: number, w: number): void => {
+    flakeSegments.push([x1, y1, x2, y2, w]);
+  };
+  for (let arm = 0; arm < 6; arm++) {
+    const a = (arm * Math.PI) / 3 + Math.PI / 6;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // Primary arm spine (radius 3.35)
+    pushFlakeSeg(0, 0, ca * 3.35, sa * 3.35, 0.12);
+    // Inner hexagonal lace ring
+    const aNext = ((arm + 1) * Math.PI) / 3 + Math.PI / 6;
+    pushFlakeSeg(ca * 0.92, sa * 0.92, Math.cos(aNext) * 0.92, Math.sin(aNext) * 0.92, 0.08);
+    // 3 pairs of angled dendritic side branches per arm
+    const branchSpecs: ReadonlyArray<readonly [number, number]> = [
+      [1.25, 0.95],
+      [2.05, 0.78],
+      [2.72, 0.52],
+    ];
+    for (const [distAlong, branchLen] of branchSpecs) {
+      const bx = ca * distAlong;
+      const by = sa * distAlong;
+      for (const side of [-1, 1] as const) {
+        const ba = a + side * (Math.PI / 3);
+        pushFlakeSeg(bx, by, bx + Math.cos(ba) * branchLen, by + Math.sin(ba) * branchLen, 0.08);
+      }
+    }
+  }
 
   const envAt = (h: number): number => {
     const hh = clamp(h, 0, 0.9999) * TIERS;
@@ -215,6 +260,29 @@ export function buildNebulaParticleAttributes(
     aShapeA[p + 1] = NEBULA_SINGULARITY_CENTER.y + rand(-1, 1) * (0.75 + (1 - tt) * 1.45);
     aShapeA[p + 2] = Math.sin(sAng) * sRad;
 
+    // 3D volumetric romantic heart formation centered at (0, 3.35, 0)
+    const ht = rng() * Math.PI * 2;
+    const sinH = Math.sin(ht);
+    const rawHx = 16 * sinH * sinH * sinH;
+    const rawHy = 13 * Math.cos(ht) - 5 * Math.cos(2 * ht) - 2 * Math.cos(3 * ht) - Math.cos(4 * ht);
+    // 72% crisp glowing heart shell + 28% lush inner volumetric stardust
+    const hFill = rng() < 0.72 ? rand(0.88, 1.03) : Math.pow(rng(), 0.58) * 0.9;
+    const hScaleX = 0.228;
+    const hScaleY = 0.19;
+    const hDepth = (1 - Math.abs(hFill - 0.5) * 1.25) * 1.05;
+    aHeart[p] = rawHx * hScaleX * hFill + rand(-0.05, 0.05);
+    aHeart[p + 1] = 3.45 + rawHy * hScaleY * hFill + rand(-0.05, 0.05);
+    aHeart[p + 2] = (rng() - 0.5) * 2.0 * Math.max(0.22, hDepth) * (0.55 + 0.45 * Math.sin(ht * 0.5));
+
+    // 3D dendritic 6-arm ice-crystal snowflake formation centered at (0, 3.25, 0)
+    const seg = flakeSegments[Math.floor(rng() * flakeSegments.length)]!;
+    const su = rng();
+    const fx = seg[0] + (seg[2] - seg[0]) * su + rand(-seg[4], seg[4]);
+    const fy = seg[1] + (seg[3] - seg[1]) * su + rand(-seg[4], seg[4]);
+    aFlake[p] = fx;
+    aFlake[p + 1] = 3.25 + fy;
+    aFlake[p + 2] = rand(-0.18, 0.18) * (1 - Math.min(0.85, Math.hypot(fx, fy) / 3.8));
+
     // Color & linear intensity calibrated for AdditiveBlending + ACESFilmic + UnrealBloomPass (no whiteout blowout)
     let bright = 1;
     if (kind === 0) {
@@ -257,6 +325,8 @@ export function buildNebulaParticleAttributes(
     count: n,
     aTree,
     aShapeA,
+    aHeart,
+    aFlake,
     aColor,
     aSize,
     aSeed,
@@ -328,6 +398,8 @@ function createStarFlareTexture(): THREE.CanvasTexture {
 const NEBULA_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aTree;
   attribute vec3 aShapeA;
+  attribute vec3 aHeart;
+  attribute vec3 aFlake;
   attribute vec3 aRealPos;
   attribute vec3 aRealColor;
   attribute vec3 aColor;
@@ -342,7 +414,9 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
   uniform float uBloom;         // 0..1 supernova burst -> spiral settle into 26,000-particle tree
   uniform float uInNebula;      // 0 = dissolve/gather/singularity mode, 1 = nebula bloom/active mode
   uniform float uVisibility;    // 0..1 global fade envelope
-  uniform float uSpread;        // 0..1 gesture control: 0=tree, 1=3-arm galaxy
+  uniform float uFromShape;     // 0=core, 1=tree, 2=galaxy, 3=heart, 4=flake
+  uniform float uToShape;       // 0=core, 1=tree, 2=galaxy, 3=heart, 4=flake
+  uniform float uShapeMix;      // 0..1 smooth morph transition between uFromShape and uToShape
   uniform vec3 uSingularity;
 
   // Interactive pointer ripple
@@ -365,6 +439,57 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
     float c = cos(ang);
     float s = sin(ang);
     return vec3(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+  }
+
+  vec3 evalSingularityCorePos(float seed, float t) {
+    float isRing = step(0.88, seed);
+    float ringR = 0.55 + fract(seed * 17.3) * 1.35;
+    float ringY = (fract(seed * 31.7) - 0.5) * 0.24;
+    float ang = t * (0.72 + seed * 0.65) + seed * 6.2831;
+    vec3 ringPt = rotateYVec(vec3(ringR, ringY, 0.0), ang);
+    // Subtle pulsing dense inner star core
+    float cr = 0.06 + fract(seed * 43.1) * 0.22;
+    vec3 corePt = rotateYVec(vec3(cr, (fract(seed * 23.7) - 0.5) * 0.26, 0.0), -ang * 1.4);
+    return uSingularity + mix(corePt, ringPt, isRing);
+  }
+
+  vec3 evalShapePos(float shapeId) {
+    if (shapeId < 0.5) return evalSingularityCorePos(aSeed, uTime);
+    if (shapeId < 1.5) return aTree;
+    if (shapeId < 2.5) return aShapeA;
+    if (shapeId < 3.5) return aHeart;
+    return aFlake;
+  }
+
+  vec3 evalShapeColor(float shapeId) {
+    if (shapeId < 0.5) {
+      vec3 hotGold = vec3(1.0, 0.85, 0.50);
+      vec3 starCyan = vec3(0.55, 0.88, 1.0);
+      return mix(hotGold, starCyan, smoothstep(0.60, 0.96, aSeed)) * 0.62;
+    }
+    if (shapeId < 1.5) {
+      return aColor;
+    }
+    if (shapeId < 2.5) {
+      vec3 galCyan = vec3(0.45, 0.84, 1.0);
+      vec3 galGold = vec3(1.0, 0.82, 0.48);
+      return mix(aColor * 1.05, mix(galCyan, galGold, fract(aSeed * 7.3)) * 0.58, 0.48);
+    }
+    if (shapeId < 3.5) {
+      vec3 roseA = vec3(1.0, 0.34, 0.56);
+      vec3 roseB = vec3(1.0, 0.72, 0.84);
+      vec3 champGold = vec3(1.0, 0.88, 0.64);
+      vec3 hCol = mix(roseA, roseB, fract(aSeed * 11.1));
+      if (aSeed > 0.84) hCol = champGold;
+      return hCol * (0.42 + 0.28 * fract(aSeed * 5.7));
+    }
+    // 4 = dendritic glacial crystal snowflake
+    vec3 iceA = vec3(0.54, 0.86, 1.0);
+    vec3 iceB = vec3(0.92, 0.97, 1.0);
+    vec3 iceViolet = vec3(0.76, 0.74, 1.0);
+    vec3 fCol = mix(iceA, iceB, fract(aSeed * 9.3));
+    if (aSeed > 0.86) fCol = iceViolet;
+    return fCol * (0.42 + 0.30 * fract(aSeed * 6.1));
   }
 
   void main() {
@@ -430,8 +555,20 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       modeAlpha = wake * coreAtten;
       sizeBoost = mix(1.12, 0.72, spiralPull);
     } else {
-      // === ACT III: Supernova explosion -> 3-arm galaxy -> spiral settle into 26,000-particle Christmas tree ===
-      vec3 targetPos = mix(aTree, aShapeA, uSpread);
+      // === ACT III: Supernova explosion -> 26,000-particle multi-shape nebula (core / tree / galaxy / heart / flake) ===
+      vec3 fromPos = evalShapePos(uFromShape);
+      vec3 toPos = evalShapePos(uToShape);
+      float morphDelay = aSeed * 0.16;
+      float mLocal = clamp((uShapeMix - morphDelay * 0.55) / max(0.3, 1.0 - morphDelay * 0.55), 0.0, 1.0);
+      float mEase = mLocal * mLocal * (3.0 - 2.0 * mLocal);
+      vec3 morphedPos = mix(fromPos, toPos, mEase);
+      // Graceful orbital swirl arc during shape transitions
+      float morphArc = sin(mLocal * 3.14159);
+      if (abs(uFromShape - uToShape) > 0.5 && morphArc > 0.001) {
+        morphedPos = uSingularity + rotateYVec(morphedPos - uSingularity, morphArc * (1.25 + aSeed * 0.75));
+      }
+      vec3 targetPos = morphedPos;
+      vec3 shapeColor = mix(evalShapeColor(uFromShape), evalShapeColor(uToShape), mEase);
 
       // Per-particle staggered timing so base settles slightly ahead of crown & star crowns last
       float heightNorm = clamp((aTree.y + 0.35) / 7.8, 0.0, 1.0);
@@ -443,37 +580,49 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       float burstEase = 1.0 - pow(1.0 - burstT, 2.8);
       vec3 burstCloud = mix(uSingularity, aShapeA * vec3(0.82, 0.92, 0.82) + vec3(0.0, 0.25, 0.0), burstEase);
 
-      // Phase 2 (0.24 -> 1.0): Graceful spiraling convergence from nebula into 7-tier Christmas tree
+      // Phase 2 (0.24 -> 1.0): Graceful spiraling convergence from nebula into active target shape
       float settleRaw = smoothstep(0.24, 1.0, b);
       float settleEase = settleRaw * settleRaw * (3.0 - 2.0 * settleRaw);
       vec3 basePos = mix(burstCloud, targetPos, settleEase);
 
-      // Sweeping vortex twist during mid-bloom flight that decays smoothly to 0 as tree settles
+      // Sweeping vortex twist during mid-bloom flight that decays smoothly to 0 as shape settles
       float midArc = sin(b * 3.14159);
       float twist = midArc * (1.0 - settleEase * 0.65) * (1.65 + aSeed * 0.9);
       vec3 relCenter = basePos - uSingularity;
       p = uSingularity + rotateYVec(relCenter, twist);
 
+      // Check how much we are in core (0) or galaxy (2) mode for breathing & alpha calibration
+      float coreWeight = mix(
+        uFromShape < 0.5 ? 1.0 : 0.0,
+        uToShape < 0.5 ? 1.0 : 0.0,
+        mEase
+      );
+      float galaxyWeight = mix(
+        (uFromShape > 1.5 && uFromShape < 2.5) ? 1.0 : 0.0,
+        (uToShape > 1.5 && uToShape < 2.5) ? 1.0 : 0.0,
+        mEase
+      );
+
       // Gentle ambient breathing motion once settled
       float settleWeight = smoothstep(0.65, 1.0, uBloom);
-      float amp = (0.012 + 0.08 * uSpread) * settleWeight;
+      float amp = (0.012 + 0.075 * galaxyWeight) * settleWeight * (1.0 - coreWeight * 0.7);
       p.x += sin(uTime * 0.52 + aSeed * 41.0) * amp;
       p.y += cos(uTime * 0.44 + aSeed * 23.0) * amp * 1.15;
       p.z += sin(uTime * 0.58 + aSeed * 13.0) * amp;
 
       // Interactive mouse / touch ripple (push particles lightly outward and brighten)
       float pd = distance(p, uPointer);
-      float pull = uPointerOn * (1.0 - smoothstep(0.0, 2.4, pd)) * settleWeight;
+      float pull = uPointerOn * (1.0 - smoothstep(0.0, 2.4, pd)) * settleWeight * (1.0 - coreWeight * 0.75);
       p += normalize(p - uPointer + vec3(0.0001)) * pull * 0.68;
 
-      // Future camera hand-gesture force field (repel / attract / vortex curl / shockwave pulse)
+      // Camera hand-gesture force field (repel / attract / vortex curl / shockwave pulse)
       if (uHandOn > 0.001) {
         float hd = distance(p, uHandPos);
         float reach = 4.6 + aSeed * 1.2;
         float fall = 1.0 - smoothstep(0.0, reach, hd);
         float dirSign = uHandMode > 1.5 ? -1.0 : 1.0;
         float shellK = dirSign < 0.0 ? smoothstep(0.28, 1.5, hd) : 1.0;
-        p += normalize(p - uHandPos + vec3(0.0001)) * fall * shellK * uHandOn * uHandPow * dirSign * 2.0;
+        p += normalize(p - uHandPos + vec3(0.0001)) * fall * shellK * uHandOn * uHandPow * dirSign * 1.85 * (1.0 - coreWeight * 0.75);
         vField = fall * uHandOn * uHandPow;
 
         float ang = fall * uCurl * uHandOn * (0.55 + aSeed * 0.9) * uHandPow;
@@ -492,15 +641,17 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
         vField = max(vField, band * (1.0 - pulseAge / 2.2));
       }
 
-      // Flash golden-white right at supernova birth, then reveal true classic emerald/gold/ornament colors
+      // Flash golden-white right at supernova birth, then reveal target shape colors
       float birthFlash = (1.0 - smoothstep(0.0, 0.42, b));
       vec3 flashTint = vec3(1.0, 0.88, 0.62) * 0.72;
-      vColor = mix(aColor, flashTint, birthFlash * 0.75);
+      vColor = mix(shapeColor, flashTint, birthFlash * 0.75);
       float interactionGlow = clamp(vField + pull * 0.85, 0.0, 1.0);
       vColor = mix(vColor, vColor * 1.28 + vec3(0.12, 0.09, 0.03), interactionGlow);
 
-      modeAlpha = smoothstep(0.0, 0.08, uBloom) * (1.0 + 0.65 * interactionGlow);
-      sizeBoost = (1.0 + birthFlash * 0.45) * (1.0 - 0.35 * uSpread);
+      float isCoreRing = step(0.88, aSeed);
+      float coreAlphaAtten = mix(1.0, mix(0.20, 0.90, isCoreRing), coreWeight);
+      modeAlpha = smoothstep(0.0, 0.08, uBloom) * coreAlphaAtten * (1.0 + 0.65 * interactionGlow);
+      sizeBoost = (1.0 + birthFlash * 0.45) * mix(1.0, 0.72, coreWeight) * mix(1.0, 0.78, galaxyWeight);
     }
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -567,7 +718,9 @@ export class NebulaChristmasTree3D {
     uBloom: { value: number };
     uInNebula: { value: number };
     uVisibility: { value: number };
-    uSpread: { value: number };
+    uFromShape: { value: number };
+    uToShape: { value: number };
+    uShapeMix: { value: number };
     uSingularity: { value: THREE.Vector3 };
     uPointer: { value: THREE.Vector3 };
     uPointerOn: { value: number };
@@ -582,7 +735,10 @@ export class NebulaChristmasTree3D {
 
   private readonly targetPointer = new THREE.Vector3(0, 3.05, 0);
   private targetPointerOn = 0;
-  private targetSpread = 0;
+  private activeShape: NebulaShapeId = 'tree';
+  private fromShapeIdx = NEBULA_SHAPE_INDEX.tree;
+  private toShapeIdx = NEBULA_SHAPE_INDEX.tree;
+  private shapeMix = 1;
   private currentTime = 0;
 
   constructor(isMobile = false, count = NEBULA_PARTICLE_COUNT) {
@@ -596,6 +752,8 @@ export class NebulaChristmasTree3D {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(data.aTree.slice(), 3));
     this.geometry.setAttribute('aTree', new THREE.BufferAttribute(data.aTree, 3));
     this.geometry.setAttribute('aShapeA', new THREE.BufferAttribute(data.aShapeA, 3));
+    this.geometry.setAttribute('aHeart', new THREE.BufferAttribute(data.aHeart, 3));
+    this.geometry.setAttribute('aFlake', new THREE.BufferAttribute(data.aFlake, 3));
     this.geometry.setAttribute('aRealPos', new THREE.BufferAttribute(data.aTree.slice(), 3));
     this.geometry.setAttribute('aRealColor', new THREE.BufferAttribute(data.aColor.slice(), 3));
     this.geometry.setAttribute('aColor', new THREE.BufferAttribute(data.aColor, 3));
@@ -611,7 +769,9 @@ export class NebulaChristmasTree3D {
       uBloom: { value: 0 },
       uInNebula: { value: 0 },
       uVisibility: { value: 0 },
-      uSpread: { value: 0 },
+      uFromShape: { value: NEBULA_SHAPE_INDEX.tree },
+      uToShape: { value: NEBULA_SHAPE_INDEX.tree },
+      uShapeMix: { value: 1 },
       uSingularity: { value: NEBULA_SINGULARITY_CENTER.clone() },
       uPointer: { value: new THREE.Vector3(0, 3.05, 0) },
       uPointerOn: { value: 0 },
@@ -791,9 +951,11 @@ export class NebulaChristmasTree3D {
         baseColor.copy(mat.color);
       }
 
-      // Square-root weighting gives rich coverage across foliage, ornaments, bears, pavilion & plinth
+      // Square-root weighting gives rich coverage across foliage, ornaments, bears, pavilion & plinth;
+      // boost rigged SkinnedMesh bears so the archway bear's glowing stardust silhouette reads crisply!
+      const isSkinnedBear = (obj as THREE.SkinnedMesh).isSkinnedMesh === true;
       const effectiveVerts = posAttr.count * instCount;
-      const weight = Math.max(20, Math.sqrt(effectiveVerts));
+      const weight = Math.max(20, Math.sqrt(effectiveVerts)) * (isSkinnedBear ? 2.4 : 1);
       totalWeight += weight;
       buckets.push({
         mesh: obj,
@@ -908,13 +1070,41 @@ export class NebulaChristmasTree3D {
     }
   }
 
+  public getActiveShape(): NebulaShapeId {
+    return this.activeShape;
+  }
+
+  public setShape(shape: NebulaShapeId, immediate = false): void {
+    const nextIdx = NEBULA_SHAPE_INDEX[shape];
+    if (immediate) {
+      this.activeShape = shape;
+      this.fromShapeIdx = nextIdx;
+      this.toShapeIdx = nextIdx;
+      this.shapeMix = 1;
+      this.uniforms.uFromShape.value = nextIdx;
+      this.uniforms.uToShape.value = nextIdx;
+      this.uniforms.uShapeMix.value = 1;
+      return;
+    }
+    if (this.activeShape === shape) return;
+    this.activeShape = shape;
+    this.fromShapeIdx = this.shapeMix > 0.55 ? this.toShapeIdx : this.fromShapeIdx;
+    this.toShapeIdx = nextIdx;
+    this.shapeMix = 0;
+    this.uniforms.uFromShape.value = this.fromShapeIdx;
+    this.uniforms.uToShape.value = this.toShapeIdx;
+    this.uniforms.uShapeMix.value = 0;
+  }
+
   /**
-   * Future camera hand-gesture adapter hook: updates GPU force-field uniforms directly with zero
-   * CPU particle loop overhead.
+   * Camera hand-gesture & bottom legend bar hook: smoothly morphs between the 5 nebula formations
+   * (core / tree / galaxy / heart / flake) and updates GPU force-field uniforms with zero CPU loop.
    */
   public setGestureField(input: NebulaGestureFieldInput): void {
-    if (typeof input.spread === 'number' && Number.isFinite(input.spread)) {
-      this.targetSpread = clamp(input.spread, 0, 1);
+    if (input.shape) {
+      this.setShape(input.shape);
+    } else if (typeof input.spread === 'number' && Number.isFinite(input.spread)) {
+      this.setShape(input.spread > 0.5 ? 'galaxy' : 'tree');
     }
     if (input.handPos) {
       this.uniforms.uHandPos.value.set(input.handPos.x, input.handPos.y, input.handPos.z);
@@ -975,7 +1165,6 @@ export class NebulaChristmasTree3D {
       return;
     }
 
-    const damp = Math.min(1, Math.max(0.01, dt) * 10);
     this.uniforms.uTime.value = elapsedTime;
     // Scale point sizes cleanly across desktop & mobile DPR without blowing up into giant blobs
     this.uniforms.uPixelScale.value = Math.max(320, viewportHeight) * Math.min(pixelRatio, 2) * 0.56;
@@ -984,12 +1173,24 @@ export class NebulaChristmasTree3D {
     this.uniforms.uInNebula.value = inNebula ? 1 : 0;
     this.uniforms.uVisibility.value = inNebula ? clamp(nebulaFade, 0, 1) : 1;
 
-    this.uniforms.uSpread.value += (this.targetSpread - this.uniforms.uSpread.value) * damp;
+    // Advance smooth shape-to-shape morph transition (~1.15s full fluid glide)
+    if (this.shapeMix < 1) {
+      this.shapeMix = Math.min(1, this.shapeMix + Math.max(0.001, dt) * 0.92);
+      this.uniforms.uShapeMix.value = this.shapeMix;
+    }
+    const smoothM = this.shapeMix * this.shapeMix * (3 - 2 * this.shapeMix);
+    const coreFactor =
+      (this.fromShapeIdx === NEBULA_SHAPE_INDEX.core ? 1 - smoothM : 0) +
+      (this.toShapeIdx === NEBULA_SHAPE_INDEX.core ? smoothM : 0);
+    const treeFactor =
+      (this.fromShapeIdx === NEBULA_SHAPE_INDEX.tree ? 1 - smoothM : 0) +
+      (this.toShapeIdx === NEBULA_SHAPE_INDEX.tree ? smoothM : 0);
+
     this.uniforms.uPointer.value.lerp(this.targetPointer, Math.min(1, Math.max(0.01, dt) * 12));
     this.uniforms.uPointerOn.value +=
       (this.targetPointerOn - this.uniforms.uPointerOn.value) * Math.min(1, Math.max(0.01, dt) * 8);
 
-    // Gentle stately rotation of the settled 26,000-particle tree
+    // Gentle stately rotation of the settled 26,000-particle sculpture
     if (inNebula) {
       const spinFactor = THREE.MathUtils.smoothstep(bloomProgress, 0.45, 1.0);
       this.points.rotation.y += dt * 0.14 * spinFactor;
@@ -997,15 +1198,24 @@ export class NebulaChristmasTree3D {
       this.points.rotation.y = 0;
     }
 
-    // 1. Central singularity core orb & tilted accretion rings (builds during stage-2 convergence 0.46 -> 1.0, flashes out on bloom)
+    // 1. Central singularity core orb & tilted accretion rings:
+    //    - Builds during stage-2 convergence (0.46 -> 1.0), flashes out during initial bloom,
+    //    - And gracefully re-ignites whenever user clenches fist to enter 'core' (星核) shape!
+    const bloomCoreEnv = Math.max(
+      Math.max(0, 1 - THREE.MathUtils.smoothstep(bloomProgress, 0.02, 0.34)),
+      coreFactor * nebulaFade * THREE.MathUtils.smoothstep(bloomProgress, 0.45, 1.0),
+    );
     const coreBuild = inNebula
-      ? Math.max(0, 1 - THREE.MathUtils.smoothstep(bloomProgress, 0.02, 0.34))
+      ? bloomCoreEnv
       : THREE.MathUtils.smoothstep(gatherProgress, 0.46, 1.0);
     const showSingularity = coreBuild > 0.005;
     this.singularityGroup.visible = showSingularity;
     if (showSingularity) {
       const pulse = 1 + 0.12 * Math.sin(elapsedTime * 3.4) + 0.05 * Math.sin(elapsedTime * 7.1);
-      const supernovaFlash = inNebula ? 1 + Math.sin(Math.min(1, bloomProgress / 0.25) * Math.PI) * 1.65 : 1;
+      const isInitialBurst = inNebula && bloomProgress < 0.35 && coreFactor < 0.5;
+      const supernovaFlash = isInitialBurst
+        ? 1 + Math.sin(Math.min(1, bloomProgress / 0.25) * Math.PI) * 1.65
+        : 1;
       const coreScale = (0.45 + coreBuild * 1.15) * pulse * supernovaFlash;
       this.singularityCoreSprite.scale.set(2.1 * coreScale, 2.1 * coreScale, 1);
       this.singularityCoreSprite.material.opacity = Math.min(0.95, coreBuild * 0.88);
@@ -1014,22 +1224,23 @@ export class NebulaChristmasTree3D {
       this.singularityFlareSprite.material.opacity = Math.min(0.95, coreBuild * 0.85);
       this.singularityFlareSprite.material.rotation = elapsedTime * 0.28;
 
-      const ringScale = 0.38 + coreBuild * 0.82 * (inNebula ? 1 + bloomProgress * 2.4 : 1);
+      const ringScale = 0.38 + coreBuild * 0.82 * (isInitialBurst ? 1 + bloomProgress * 2.4 : 1);
       this.singularityRingMesh.scale.setScalar(ringScale);
       this.singularityRingMesh.rotation.z = elapsedTime * (0.9 + coreBuild * 1.2);
       this.singularityRingMesh.rotation.y = 0.25 + Math.sin(elapsedTime * 0.7) * 0.25;
-      this.singularityRingMat.opacity = coreBuild * 0.62 * (inNebula ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
+      this.singularityRingMat.opacity =
+        coreBuild * 0.62 * (isInitialBurst ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
 
       this.singularityRingOuterMesh.scale.setScalar(ringScale * 1.06);
       this.singularityRingOuterMesh.rotation.z = -elapsedTime * (0.65 + coreBuild * 0.9);
       this.singularityRingOuterMesh.rotation.x = -0.92 + Math.cos(elapsedTime * 0.6) * 0.2;
       this.singularityRingOuterMat.opacity =
-        coreBuild * 0.44 * (inNebula ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
+        coreBuild * 0.44 * (isInitialBurst ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
     }
 
-    // 2. Particle tree crowning soft flare & ambient emerald core sprites (fade in cleanly as tree settles)
+    // 2. Particle tree crowning soft flare & ambient emerald core sprites (visible only in 'tree' shape)
     const starEnv = inNebula
-      ? THREE.MathUtils.smoothstep(bloomProgress, 0.58, 0.98) * nebulaFade * (1 - this.uniforms.uSpread.value * 0.85)
+      ? THREE.MathUtils.smoothstep(bloomProgress, 0.58, 0.98) * nebulaFade * treeFactor
       : 0;
     const starTwinkle = 0.88 + 0.12 * Math.sin(elapsedTime * 2.7);
 
