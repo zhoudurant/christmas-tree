@@ -156,10 +156,11 @@ export function buildProceduralFoliageCanopy(
   const disposables: Array<{ dispose(): void }> = [];
   const rng = createRng(20261224);
 
-  // 1. Deep shaded interior evergreen core extends all the way down into the pavilion roof (no floating gap!)
-  const coreBottomY = 0.25;
+  // 1. Deep shaded interior evergreen core rests cleanly on top of the hollow pavilion ceiling (y = 1.44)
+  // so the open colonnade underneath remains 100% hollow & see-through!
+  const coreBottomY = 1.44;
   const coreH = metrics.topY - coreBottomY;
-  const coreGeo = new THREE.ConeGeometry(metrics.baseRadius * 1.05, coreH, 36, 18, false);
+  const coreGeo = new THREE.ConeGeometry(metrics.baseRadius * 1.02, coreH, 36, 18, false);
   coreGeo.translate(0, coreBottomY + coreH * 0.5, 0);
   const corePos = coreGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < corePos.count; i++) {
@@ -169,7 +170,7 @@ export function buildProceduralFoliageCanopy(
     const r = Math.hypot(x, z);
     if (r > 1e-4) {
       const clampedY = Math.max(metrics.baseY, y);
-      const baseR = y < metrics.baseY ? metrics.baseRadius * 0.88 : evalTreeConeRadius(metrics, clampedY) * 0.82;
+      const baseR = evalTreeConeRadius(metrics, clampedY) * 0.82;
       const noise = 1 + Math.sin(y * 14 + Math.atan2(z, x) * 7) * 0.025;
       const s = (baseR * noise) / r;
       corePos.setX(i, x * s);

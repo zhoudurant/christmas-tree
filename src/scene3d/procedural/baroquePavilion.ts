@@ -287,8 +287,8 @@ function buildMiniColonnadeTree(
     }
   }
 
-  // Dark evergreen core (slimmed down when feathery pine needle sprigs wrap the silhouette)
-  const coreScale = hasFeatheryNeedles ? 0.72 : 1.0;
+  // Dark evergreen core (compact when feathery pine needle sprigs wrap the silhouette)
+  const coreScale = hasFeatheryNeedles ? 0.54 : 1.0;
   const coreConeGeo = new THREE.ConeGeometry(0.29 * coreScale, 0.96, 12, 1);
   geometries.push(coreConeGeo);
   const coreCone = new THREE.Mesh(coreConeGeo, spruceCoreMat);
@@ -584,27 +584,54 @@ export function buildBaroquePavilion(
     theaterGroup.add(cbase);
   }
 
-  // Deep pleated burgundy velvet theater backdrop & side drapes
-  const backDrapeGeo = new THREE.CylinderGeometry(0.76, 0.78, 1.34, 36, 4, true, Math.PI * 0.62, Math.PI * 0.76);
-  const bPos = backDrapeGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < bPos.count; i++) {
-    const x = bPos.getX(i);
-    const z = bPos.getZ(i);
-    const a = Math.atan2(x, z);
-    const pleat = Math.sin(a * 28) * 0.032;
-    const r = Math.hypot(x, z) + pleat;
-    bPos.setX(i, Math.sin(a) * r);
-    bPos.setZ(i, Math.cos(a) * r);
+  // Open hollow archway side curtains (tied back neatly along left & right columns so center is 100% see-through!)
+  const sideCurtainGeo = new THREE.CylinderGeometry(0.11, 0.16, 1.24, 14, 6, true, -Math.PI * 0.55, Math.PI * 1.1);
+  const scPos = sideCurtainGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < scPos.count; i++) {
+    const x = scPos.getX(i);
+    const y = scPos.getY(i);
+    const z = scPos.getZ(i);
+    const tY = (y + 0.62) / 1.24; // 0 at bottom, 1 at top
+    // Graceful cinched hourglass waist at tY ≈ 0.42 like tied-back theater velvet drapes
+    const pinch = 1.0 - 0.34 * Math.exp(-Math.pow((tY - 0.42) * 3.8, 2));
+    const pleat = 1.0 + Math.sin(Math.atan2(x, z) * 10) * 0.14;
+    scPos.setX(i, x * pinch * pleat);
+    scPos.setZ(i, z * pinch * pleat);
   }
-  backDrapeGeo.computeVertexNormals();
-  geometries.push(backDrapeGeo);
+  sideCurtainGeo.computeVertexNormals();
+  geometries.push(sideCurtainGeo);
 
-  const backDrape = new THREE.Mesh(backDrapeGeo, curtainMat);
-  backDrape.position.set(0, 0.74, 0.04);
-  theaterGroup.add(backDrape);
+  const tieBandGeo = new THREE.TorusGeometry(0.105, 0.015, 8, 18);
+  geometries.push(tieBandGeo);
 
-  // Scalloped upper valance swag curtain inside arch
-  const valanceGeo = new THREE.TorusGeometry(0.62, 0.072, 10, 28, Math.PI);
+  for (const sx of [-0.60, 0.60]) {
+    const drape = new THREE.Mesh(sideCurtainGeo, curtainMat);
+    drape.position.set(sx, 0.72, 0.24);
+    drape.rotation.y = sx < 0 ? 0.55 : -0.55;
+    theaterGroup.add(drape);
+
+    const tie = new THREE.Mesh(tieBandGeo, brightGoldMat);
+    tie.rotation.x = Math.PI / 2;
+    tie.position.set(sx, 0.56, 0.24);
+    theaterGroup.add(tie);
+  }
+
+  // Overhead portico ceiling connecting the front baroque marquee (z=1.76) seamlessly to the main pavilion ceiling
+  // so low-angle & side views never see a sky gap above the arch while keeping the entire space underneath hollow!
+  const porticoRoofGeo = new THREE.BoxGeometry(1.52, 0.13, 0.86);
+  const porticoTrimGeo = new THREE.BoxGeometry(1.56, 0.032, 0.90);
+  geometries.push(porticoRoofGeo, porticoTrimGeo);
+
+  const porticoRoof = new THREE.Mesh(porticoRoofGeo, burgundyVelvetMat);
+  porticoRoof.position.set(0, 1.45, -0.05);
+  theaterGroup.add(porticoRoof);
+
+  const porticoTrim = new THREE.Mesh(porticoTrimGeo, brushedGoldMat);
+  porticoTrim.position.set(0, 1.385, -0.05);
+  theaterGroup.add(porticoTrim);
+
+  // Scalloped upper valance swag curtain inside arch (leaves lower 0..1.18 completely hollow!)
+  const valanceGeo = new THREE.TorusGeometry(0.62, 0.068, 10, 28, Math.PI);
   geometries.push(valanceGeo);
   const valance = new THREE.Mesh(valanceGeo, curtainMat);
   valance.position.set(0, 0.76, 0.28);
@@ -751,18 +778,81 @@ export function buildBaroquePavilion(
   }
 
   // =========================================================================
-  // 3. CIRCULAR COLONNADE OF MINI CHRISTMAS TREES & BAROQUE SIDE FASCIA WINGS
+  // 3. OPEN HOLLOW BAROQUE COLONNADE PAVILION & MINI CHRISTMAS TREES (360° SEE-THROUGH!)
   // =========================================================================
   const wingAnglesDeg = [-155, -116, -78, -42, 42, 78, 118, 155];
   const wingRadius = 1.66;
   const miniTreePlacements: MiniTreeNeedlePlacement[] = [];
 
-  // Solid architectural rotunda drum beneath the main canopy so side angles never see hollow sky gaps
-  const rotundaGeo = new THREE.CylinderGeometry(1.42, 1.48, 1.56, 36);
-  geometries.push(rotundaGeo);
-  const rotunda = new THREE.Mesh(rotundaGeo, burgundyVelvetMat);
-  rotunda.position.set(axisX, 0.78, axisZ);
-  staticRoot.add(rotunda);
+  // Open circular pavilion floor deck (low thin velvet carpet + brass rim, 100% open air above!)
+  const pavFloorGeo = new THREE.CylinderGeometry(1.44, 1.48, 0.042, 40);
+  const pavFloorRimGeo = new THREE.TorusGeometry(1.46, 0.018, 8, 48);
+  geometries.push(pavFloorGeo, pavFloorRimGeo);
+
+  const pavFloor = new THREE.Mesh(pavFloorGeo, burgundyVelvetMat);
+  pavFloor.position.set(axisX, 0.022, axisZ);
+  staticRoot.add(pavFloor);
+
+  const pavFloorRim = new THREE.Mesh(pavFloorRimGeo, brushedGoldMat);
+  pavFloorRim.rotation.x = Math.PI / 2;
+  pavFloorRim.position.set(axisX, 0.038, axisZ);
+  staticRoot.add(pavFloorRim);
+
+  // Overhead canopy ceiling ring & recessed burgundy coffered soffit (y = 1.38..1.52) supporting the tree above
+  // while keeping the entire interior from y = 0.04 to y = 1.36 completely hollow & see-through!
+  const canopyCeilingGeo = new THREE.CylinderGeometry(1.46, 1.48, 0.14, 40);
+  const canopyGoldRingOuterGeo = new THREE.TorusGeometry(1.47, 0.028, 10, 48);
+  const canopyGoldRingInnerGeo = new THREE.TorusGeometry(0.92, 0.022, 8, 36);
+  geometries.push(canopyCeilingGeo, canopyGoldRingOuterGeo, canopyGoldRingInnerGeo);
+
+  const canopyCeiling = new THREE.Mesh(canopyCeilingGeo, burgundyVelvetMat);
+  canopyCeiling.position.set(axisX, 1.45, axisZ);
+  staticRoot.add(canopyCeiling);
+
+  const canopyOuterRing = new THREE.Mesh(canopyGoldRingOuterGeo, brushedGoldMat);
+  canopyOuterRing.rotation.x = Math.PI / 2;
+  canopyOuterRing.position.set(axisX, 1.38, axisZ);
+  staticRoot.add(canopyOuterRing);
+
+  const canopyInnerRing = new THREE.Mesh(canopyGoldRingInnerGeo, brightGoldMat);
+  canopyInnerRing.rotation.x = Math.PI / 2;
+  canopyInnerRing.position.set(axisX, 1.375, axisZ);
+  staticRoot.add(canopyInnerRing);
+
+  // Overhead decorative gold chandelier hub tucked under the hollow pavilion ceiling
+  const ceilingMedallionGeo = new THREE.CylinderGeometry(0.28, 0.18, 0.055, 24);
+  geometries.push(ceilingMedallionGeo);
+  const ceilingMedallion = new THREE.Mesh(ceilingMedallionGeo, brightGoldMat);
+  ceilingMedallion.position.set(axisX, 1.36, axisZ);
+  staticRoot.add(ceilingMedallion);
+
+  // Ring of classical golden colonnade pillars supporting the upper canopy with wide open sightlines between them
+  const colonnadePillarAnglesDeg = [-155, -110, -64, 64, 110, 155];
+  const pillarRadius = 1.42;
+  for (const pDeg of colonnadePillarAnglesDeg) {
+    const pRad = THREE.MathUtils.degToRad(pDeg);
+    const px = axisX + Math.sin(pRad) * pillarRadius;
+    const pz = axisZ + Math.cos(pRad) * pillarRadius;
+
+    const pShaft = new THREE.Mesh(colShaftGeo, brushedGoldMat);
+    pShaft.position.set(px, 0.72, pz);
+    staticRoot.add(pShaft);
+
+    const pCap = new THREE.Mesh(colCapGeo, brightGoldMat);
+    pCap.position.set(px, 1.35, pz);
+    staticRoot.add(pCap);
+
+    const pBase = new THREE.Mesh(colBaseGeo, brushedGoldMat);
+    pBase.position.set(px, 0.08, pz);
+    staticRoot.add(pBase);
+  }
+
+  // Short upper velvet frieze valance hanging ONLY along the top eaves (y = 1.24..1.38), leaving 0.04..1.24 open air!
+  const upperValanceBandGeo = new THREE.CylinderGeometry(1.43, 1.41, 0.14, 36, 1, true, Math.PI * 0.20, Math.PI * 1.60);
+  geometries.push(upperValanceBandGeo);
+  const upperValanceBand = new THREE.Mesh(upperValanceBandGeo, curtainMat);
+  upperValanceBand.position.set(axisX, 1.31, axisZ);
+  staticRoot.add(upperValanceBand);
 
   for (const deg of wingAnglesDeg) {
     const rad = THREE.MathUtils.degToRad(deg);
@@ -785,7 +875,7 @@ export function buildBaroquePavilion(
     staticRoot.add(miniTree);
     miniTreePlacements.push({ position: new THREE.Vector3(mx, 0, mz), rotY: rad });
 
-    // Ornate curved baroque burgundy-and-gold fascia panel seamlessly seated on the rotunda rim
+    // Ornate curved baroque burgundy-and-gold fascia panel mounted on the upper colonnade eaves
     const sidePlaqueW = 0.88;
     const sidePlaqueH = 0.34;
     const sideShape = buildBaroquePlaqueShape(sidePlaqueW, sidePlaqueH);
@@ -802,7 +892,7 @@ export function buildBaroquePavilion(
     const sideFrame = new THREE.Mesh(sideGeo, brushedGoldMat);
     const fx = axisX + Math.sin(rad) * 1.48;
     const fz = axisZ + Math.cos(rad) * 1.48;
-    sideFrame.position.set(fx, 1.42, fz);
+    sideFrame.position.set(fx, 1.44, fz);
     sideFrame.rotation.y = rad;
     staticRoot.add(sideFrame);
 
@@ -865,20 +955,20 @@ export function buildBaroquePavilion(
     }
 
     // 4b. Lush tiered pine sprigs wrapping all 6 colonnade mini Christmas trees
-    const miniTiers = 11;
+    const miniTiers = 16;
     for (const placement of miniTreePlacements) {
       for (let tier = 0; tier < miniTiers; tier++) {
         const t = tier / (miniTiers - 1);
-        const y = THREE.MathUtils.lerp(0.45, 1.18, t);
-        const r = THREE.MathUtils.lerp(0.20, 0.03, t);
-        const count = Math.max(4, Math.round(9 - t * 5));
+        const y = THREE.MathUtils.lerp(0.42, 1.19, t);
+        const r = THREE.MathUtils.lerp(0.145, 0.022, t);
+        const count = Math.max(5, Math.round(11 - t * 6));
         const phase = tier * 2.39996 + placement.rotY;
 
         for (let k = 0; k < count; k++) {
           const ang = phase + (k / count) * Math.PI * 2 + (rng() - 0.5) * 0.22;
           const wx = placement.position.x + Math.sin(ang) * r;
           const wz = placement.position.z + Math.cos(ang) * r;
-          const s = THREE.MathUtils.lerp(0.44, 0.24, t) * (0.86 + rng() * 0.28);
+          const s = THREE.MathUtils.lerp(0.50, 0.28, t) * (0.86 + rng() * 0.28);
 
           dummy.position.set(wx, y + (rng() - 0.5) * 0.025, wz);
           dummy.rotation.set(0, ang, 0);
