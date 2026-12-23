@@ -13,9 +13,9 @@
     />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.js" />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.wasm" />
-    <script type="module" crossorigin src="./assets/index-8LcxMTf4.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/three-vendor-Ba_ke3Lw.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BROYXvuU.css">
+    <script type="module" crossorigin src="./assets/index-4BRXt83F.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-vendor-CoxLJj_K.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-Qk0j4SHM.css">
   </head>
   <body>
     <main
@@ -311,6 +311,26 @@
         <div class="snow-reset-veil" id="snowResetVeil"></div>
       </div>
 
+      <!-- Top-left subtle return-to-scene button (visible in 26,000-particle nebula mode) -->
+      <div class="nebula-corner-controls" aria-label="星云视图控制">
+        <button
+          id="nebulaExitBtn"
+          class="pill-btn nebula-exit-btn"
+          type="button"
+          aria-label="返回实景圣诞树"
+          aria-hidden="true"
+          tabindex="-1"
+          disabled
+        >
+          <span class="pill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          </span>
+          <span class="pill-label">返回实景</span>
+        </button>
+      </div>
+
       <!-- Top-right translucent icon-only utility buttons -->
       <header class="top-controls" aria-label="场景控制">
         <button
@@ -352,6 +372,23 @@
           </span>
         </button>
       </header>
+
+      <!-- Luminous glassmorphic "进入星云" trigger button (appears once scene gathers to center singularity) -->
+      <div class="nebula-entry-slot" id="nebulaEntrySlot">
+        <button
+          id="nebulaEnterBtn"
+          class="nebula-enter-btn"
+          type="button"
+          aria-label="进入星云，绽放 26,000 颗粒子圣诞树"
+          aria-hidden="true"
+          tabindex="-1"
+          disabled
+        >
+          <span class="nebula-enter-spark" aria-hidden="true">✦</span>
+          <span class="nebula-enter-label">进入星云</span>
+          <span class="nebula-enter-spark" aria-hidden="true">✦</span>
+        </button>
+      </div>
 
       <!-- Bottom Music-Box Tactile Slider Dock -->
       <footer class="control-dock">
