@@ -1,12 +1,18 @@
 export type LoadingOverlayState = 'loading' | 'ready' | 'unwrapping' | 'error';
-export type CameraFocusPreset = 'giant-bear' | 'arch-bear';
+export type CameraFocusPreset = 'giant-bear' | 'arch-bear' | 'tree-mid' | 'tree-star';
 export type AssetTierOverride = 'desktop' | 'mobile' | null;
+export type TreeSourceMode = 'glb' | 'procedural';
+export type ProceduralFoliageVariant = 'a1' | 'a2' | 'a3';
+export type ProceduralBaroqueVariant = 'hybrid' | 'b1' | 'b2';
 
 export interface ParsedSceneParams {
   readonly tierOverride: AssetTierOverride;
   readonly angleDeg: number | null;
   readonly focusPreset: CameraFocusPreset | null;
   readonly skipEntryOverlay: boolean;
+  readonly treeMode: TreeSourceMode;
+  readonly foliageVariant: ProceduralFoliageVariant;
+  readonly baroqueVariant: ProceduralBaroqueVariant;
 }
 
 export function parseInspectionUrlParams(search: string): ParsedSceneParams {
@@ -26,13 +32,29 @@ export function parseInspectionUrlParams(search: string): ParsedSceneParams {
 
   const rawFocus = params.get('focus');
   const focusPreset: CameraFocusPreset | null =
-    rawFocus === 'giant-bear' || rawFocus === 'arch-bear' ? rawFocus : null;
+    rawFocus === 'giant-bear' ||
+    rawFocus === 'arch-bear' ||
+    rawFocus === 'tree-mid' ||
+    rawFocus === 'tree-star'
+      ? rawFocus
+      : null;
+
+  const treeMode: TreeSourceMode = params.get('tree') === 'procedural' ? 'procedural' : 'glb';
+  const rawFoliage = params.get('foliage');
+  const foliageVariant: ProceduralFoliageVariant =
+    rawFoliage === 'a1' || rawFoliage === 'a2' || rawFoliage === 'a3' ? rawFoliage : 'a2';
+  const rawBaroque = params.get('baroque');
+  const baroqueVariant: ProceduralBaroqueVariant =
+    rawBaroque === 'hybrid' || rawBaroque === 'b1' || rawBaroque === 'b2' ? rawBaroque : 'hybrid';
 
   return {
     tierOverride,
     angleDeg,
     focusPreset,
     skipEntryOverlay: angleDeg !== null || focusPreset !== null,
+    treeMode,
+    foliageVariant,
+    baroqueVariant,
   };
 }
 

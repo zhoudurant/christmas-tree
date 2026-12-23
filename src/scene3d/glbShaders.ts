@@ -137,7 +137,7 @@ float fbmSnow(vec3 p) {
 }
 `;
 
-export type HolidayMaterialRole = 'tree-body' | 'plush-bear' | 'text' | 'ornament';
+export type HolidayMaterialRole = 'tree-body' | 'plush-bear' | 'text' | 'ornament' | 'foliage-cards';
 
 export interface GlbMaterialPatchOptions {
   readonly enableSnow: boolean;
@@ -295,6 +295,19 @@ export function patchGlbMaterialWithHolidayEffects(
 
               // Upward-facing surfaces catch lush, unmistakably visible winter snowdrifts
               float groundGate = smoothstep(0.06, 0.34, vCustomWorldPos.y);
+              ${
+                role === 'foliage-cards'
+                  ? `
+              // Lush winter snow pillows resting on top faces of evergreen pine needle boughs
+              float facingUp = gl_FrontFacing ? 1.0 : 0.12;
+              float slopeMask = smoothstep(0.18 + (1.0 - uSnowCover) * 0.58, 0.62, wn.y + (nSnow - 0.50) * 0.44) * facingUp;
+              float patchOrder = clamp((1.0 - hFrac) * 0.28 + nSnow * 0.72, 0.02, 0.98);
+              float shedMask = smoothstep(1.0 - uSnowCover - 0.22, 1.0 - uSnowCover + 0.20, patchOrder);
+              float coverEnvelope = smoothstep(0.0, 0.16, uSnowCover);
+              float boughBlanket = smoothstep(0.28, 0.72, wn.y) * smoothstep(0.45, 0.98, uSnowCover) * (0.28 + 0.42 * nSnow) * groundGate * facingUp;
+              holidaySnowMask = clamp(max(slopeMask * shedMask * groundGate * coverEnvelope, boughBlanket) * ${options.snowStrength.toFixed(2)}, 0.0, 1.0);
+              `
+                  : `
               float slopeMask = smoothstep(0.10 + (1.0 - uSnowCover) * 0.52, 0.56, wn.y + (nSnow - 0.5) * 0.36);
 
               // Progressive organic shedding with wider soft feathering for fluid cascading melt/slump
@@ -305,12 +318,14 @@ export function patchGlbMaterialWithHolidayEffects(
               // Extra light frost dusting on upper cone facets at full snow cover for dramatic before/after contrast
               float frostDust = smoothstep(0.02, 0.45, wn.y) * smoothstep(0.55, 1.0, uSnowCover) * (0.22 + 0.18 * nSnow) * groundGate;
               holidaySnowMask = clamp(max(slopeMask * shedMask * groundGate * coverEnvelope, frostDust) * ${options.snowStrength.toFixed(2)}, 0.0, 1.0);
+              `
+              }
 
               // Crisp powdery winter snow (linear luminance stays < 0.95 so daylight snow never blooms)
               float sparkle = step(0.95, hash31(floor(vCustomWorldPos * 56.0)));
-              vec3 snowCol = mix(vec3(0.74, 0.81, 0.90), vec3(0.92, 0.95, 0.99), clamp(wn.y * 0.85 + 0.15, 0.0, 1.0));
+              vec3 snowCol = mix(vec3(0.76, 0.83, 0.92), vec3(0.94, 0.96, 1.0), clamp(wn.y * 0.85 + 0.15, 0.0, 1.0));
               snowCol += vec3(0.06, 0.07, 0.08) * sparkle;
-              diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, holidaySnowMask * 0.96);
+              diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, holidaySnowMask * 0.97);
             }
           }
           `,

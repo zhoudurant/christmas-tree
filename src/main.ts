@@ -100,7 +100,12 @@ async function bootstrap(): Promise<void> {
   appShell.dataset.hdUpgraded = loadingPlan.initialModelTier === 'desktop' ? 'true' : 'false';
   appShell.dataset.entered = 'false';
 
-  const { angleDeg, focusPreset, skipEntryOverlay } = parsedParams;
+  const { angleDeg, focusPreset, skipEntryOverlay, treeMode, foliageVariant, baroqueVariant } = parsedParams;
+  const proceduralOptions =
+    treeMode === 'procedural'
+      ? { foliageMode: foliageVariant, baroqueMode: baroqueVariant }
+      : undefined;
+  appShell.dataset.treeMode = treeMode;
 
   let isModelReady = false;
   let isContextLost = false;
@@ -490,6 +495,9 @@ async function bootstrap(): Promise<void> {
         lastCameraZoom = cameraZoomStr;
         appShell.dataset.cameraZoom = cameraZoomStr;
       }
+      if (stats.proceduralBuildMs > 0) {
+        appShell.dataset.proceduralBuildMs = String(stats.proceduralBuildMs);
+      }
       if (cameraPanStr !== lastCameraPan) {
         lastCameraPan = cameraPanStr;
         appShell.dataset.cameraPan = cameraPanStr;
@@ -696,6 +704,7 @@ async function bootstrap(): Promise<void> {
       treeUrl: withModelHash(`${prefix}happy-christmas.glb`),
       archBearUrl: withModelHash(`${prefix}arch-bear.glb`),
       giantBearUrl: withModelHash(`${prefix}giant-bear.glb`),
+      textSignUrl: withModelHash('happy-christmas-text.glb'),
       isMobile: tier === 'mobile',
     };
   };
@@ -718,6 +727,7 @@ async function bootstrap(): Promise<void> {
           buildTierAssets('desktop'),
           () => state,
           () => snowWipeActive || state.shakeActivity > 0.15,
+          proceduralOptions,
         )
         .then((upgraded) => {
           if (upgraded) {
@@ -745,10 +755,14 @@ async function bootstrap(): Promise<void> {
     showLoadingOverlay('loading');
 
     try {
-      await stage.loadModel(buildTierAssets(loadingPlan.initialModelTier), (fraction) => {
-        if (token !== activeLoadToken) return;
-        rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
-      });
+      await stage.loadModel(
+        buildTierAssets(loadingPlan.initialModelTier),
+        (fraction) => {
+          if (token !== activeLoadToken) return;
+          rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
+        },
+        proceduralOptions,
+      );
       if (token !== activeLoadToken) return;
       isModelReady = true;
       if (loadingPlan.initialModelTier === 'desktop') {

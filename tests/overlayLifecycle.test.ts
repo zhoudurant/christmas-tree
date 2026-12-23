@@ -14,12 +14,18 @@ describe('URL inspection parameter validation', () => {
       angleDeg: null,
       focusPreset: null,
       skipEntryOverlay: false,
+      treeMode: 'glb',
+      foliageVariant: 'a2',
+      baroqueVariant: 'hybrid',
     });
     expect(parseInspectionUrlParams('?angle=&focus=unknown&tier=invalid')).toEqual({
       tierOverride: null,
       angleDeg: null,
       focusPreset: null,
       skipEntryOverlay: false,
+      treeMode: 'glb',
+      foliageVariant: 'a2',
+      baroqueVariant: 'hybrid',
     });
     expect(parseInspectionUrlParams('?angle=NaN')).toMatchObject({
       angleDeg: null,
@@ -33,12 +39,23 @@ describe('URL inspection parameter validation', () => {
       angleDeg: 35,
       focusPreset: null,
       skipEntryOverlay: true,
+      treeMode: 'glb',
+      foliageVariant: 'a2',
+      baroqueVariant: 'hybrid',
     });
-    expect(parseInspectionUrlParams('?focus=arch-bear&tier=desktop')).toEqual({
+    expect(parseInspectionUrlParams('?focus=arch-bear&tier=desktop&tree=procedural&foliage=a2&baroque=b2')).toEqual({
       tierOverride: 'desktop',
       angleDeg: null,
       focusPreset: 'arch-bear',
       skipEntryOverlay: true,
+      treeMode: 'procedural',
+      foliageVariant: 'a2',
+      baroqueVariant: 'b2',
+    });
+    expect(parseInspectionUrlParams('?tree=procedural')).toMatchObject({
+      treeMode: 'procedural',
+      foliageVariant: 'a2',
+      baroqueVariant: 'hybrid',
     });
   });
 });

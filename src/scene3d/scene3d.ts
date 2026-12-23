@@ -38,6 +38,7 @@ export interface Render3DStats {
   readonly snappedBulbs: number;
   readonly snowSamples: number;
   readonly activeSnowClumps: number;
+  readonly proceduralBuildMs: number;
   readonly cameraAzimuthDeg: number;
   readonly cameraZoomScale: number;
   readonly cameraPanX: number;
@@ -373,14 +374,23 @@ export class ChristmasTree3DStage {
   public async loadModel(
     assets: GlbSceneAssetUrls,
     onProgress?: (fraction: number) => void,
+    proceduralOpts?: {
+      readonly foliageMode: 'a1' | 'a2' | 'a3';
+      readonly baroqueMode: 'hybrid' | 'b1' | 'b2';
+    },
   ): Promise<void> {
     const gen = ++this.loadGeneration;
-    const loaded = await loadGlbChristmasTreeAssembly(
-      assets,
-      this.renderer,
-      this.palette,
-      onProgress,
-    );
+    const loaded = proceduralOpts
+      ? await (
+          await import('./procedural/proceduralTreeBuilder')
+        ).loadProceduralChristmasTreeAssembly(
+          assets,
+          this.renderer,
+          this.palette,
+          proceduralOpts,
+          onProgress,
+        )
+      : await loadGlbChristmasTreeAssembly(assets, this.renderer, this.palette, onProgress);
     if (gen !== this.loadGeneration) {
       loaded.dispose();
       return;
@@ -495,13 +505,26 @@ export class ChristmasTree3DStage {
     assets: GlbSceneAssetUrls,
     getCurrentState: () => TreeSimulationState,
     shouldDeferSwap: () => boolean,
+    proceduralOpts?: {
+      readonly foliageMode: 'a1' | 'a2' | 'a3';
+      readonly baroqueMode: 'hybrid' | 'b1' | 'b2';
+    },
   ): Promise<boolean> {
     const gen = this.loadGeneration;
     if (this.contextLost || !this.assembly) return false;
 
     let hdAssembly: GlbTreeAssembly;
     try {
-      hdAssembly = await loadGlbChristmasTreeAssembly(assets, this.renderer, this.palette);
+      hdAssembly = proceduralOpts
+        ? await (
+            await import('./procedural/proceduralTreeBuilder')
+          ).loadProceduralChristmasTreeAssembly(
+            assets,
+            this.renderer,
+            this.palette,
+            proceduralOpts,
+          )
+        : await loadGlbChristmasTreeAssembly(assets, this.renderer, this.palette);
     } catch {
       return false;
     }
@@ -666,7 +689,7 @@ export class ChristmasTree3DStage {
     this.cameraRig.idleSinceOrbitSec = 0;
   }
 
-  public setCameraFocusPreset(preset: 'giant-bear' | 'arch-bear'): void {
+  public setCameraFocusPreset(preset: 'giant-bear' | 'arch-bear' | 'tree-mid' | 'tree-star'): void {
     this.cameraRig.orbitLockedForInspection = true;
     this.cameraRig.targetAzimuth = 0;
     this.cameraRig.currentAzimuth = 0;
@@ -677,10 +700,20 @@ export class ChristmasTree3DStage {
         target: new THREE.Vector3(1.68, 1.48, 1.02),
         distance: 3.1,
       };
+    } else if (preset === 'arch-bear') {
+      this.customCameraFocus = {
+        target: new THREE.Vector3(-0.79, 0.82, 1.45),
+        distance: 3.15,
+      };
+    } else if (preset === 'tree-mid') {
+      this.customCameraFocus = {
+        target: new THREE.Vector3(-0.88, 3.35, 0.45),
+        distance: 4.9,
+      };
     } else {
       this.customCameraFocus = {
-        target: new THREE.Vector3(-0.79, 0.62, 1.4),
-        distance: 2.75,
+        target: new THREE.Vector3(-0.88, 6.85, -0.45),
+        distance: 3.8,
       };
     }
   }
@@ -693,6 +726,7 @@ export class ChristmasTree3DStage {
       snappedBulbs: this.assembly?.stats.snappedBulbCount ?? 0,
       snowSamples: this.assembly?.stats.snowSampleCount ?? 0,
       activeSnowClumps: this.particles.getActiveClumpCount(),
+      proceduralBuildMs: this.assembly?.stats.proceduralBuildMs ?? 0,
       cameraAzimuthDeg: Number(THREE.MathUtils.radToDeg(this.cameraRig.currentAzimuth).toFixed(1)),
       cameraZoomScale: Number(this.cameraRig.currentZoomScale.toFixed(3)),
       cameraPanX: Number(this.cameraRig.currentPan.x.toFixed(3)),
@@ -730,6 +764,12 @@ export class ChristmasTree3DStage {
     // 3. Layer 3: Distinct warm golden-amber jewel bulbs + cozy 3D point lights + crowning starbeams
     a.snappedGarlandBulbsMat.emissiveIntensity = garland * 1.95 * twinkleA;
     a.snappedMarqueeBulbsMat.emissiveIntensity = marquee * 2.15 * twinkleB;
+    if (a.pavilionBulbsMat) {
+      a.pavilionBulbsMat.emissiveIntensity = pavilion * 2.1 * twinkleB;
+    }
+    if (a.starBodyMat) {
+      a.starBodyMat.emissiveIntensity = 0.08 + star * 1.45 * twinkleStar;
+    }
 
     a.archPointLight.intensity = pavilion * 2.35 * twinkleB;
     const combinedWarmth = garland * 0.18 + marquee * 0.48 + pavilion * 0.34;

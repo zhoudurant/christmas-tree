@@ -7,6 +7,7 @@ function computeModelAssetHashes(): Record<string, string> {
   const modelsRoot = path.resolve(__dirname, 'public', 'models');
   const relPaths = [
     'happy-christmas.glb',
+    'happy-christmas-text.glb',
     'arch-bear.glb',
     'giant-bear.glb',
     'mobile/happy-christmas.glb',

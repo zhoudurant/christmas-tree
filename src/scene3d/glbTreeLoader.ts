@@ -41,7 +41,7 @@ function upgradeToPhysicalMaterial(
   return phys;
 }
 
-function createContactAoTexture(): THREE.CanvasTexture {
+export function createContactAoTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -61,7 +61,7 @@ function createContactAoTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createGroundBounceTexture(): THREE.CanvasTexture {
+export function createGroundBounceTexture(): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -85,7 +85,7 @@ function createGroundBounceTexture(): THREE.CanvasTexture {
  * Builds a continuous 3D sculpted polar snowfield mesh with wind-blown snowdrifts,
  * soft brass-collar rim pillowing, and smooth clearance under the tree & giant bear footprints.
  */
-function buildSculptedSnowfieldGeometry(
+export function buildSculptedSnowfieldGeometry(
   radius = 4.41,
   radialSegs = 80,
   ringSegs = 28,
@@ -169,6 +169,7 @@ export interface GlbSceneAssetUrls {
   readonly treeUrl: string;
   readonly archBearUrl: string;
   readonly giantBearUrl: string;
+  readonly textSignUrl?: string;
   readonly isMobile: boolean;
 }
 
@@ -184,6 +185,8 @@ export interface GlbTreeAssembly {
   readonly textSideMaterial: THREE.MeshStandardMaterial | null;
   readonly snappedGarlandBulbsMat: THREE.MeshStandardMaterial;
   readonly snappedMarqueeBulbsMat: THREE.MeshStandardMaterial;
+  readonly pavilionBulbsMat?: THREE.MeshStandardMaterial;
+  readonly starBodyMat?: THREE.MeshStandardMaterial;
   readonly groundBounceMat: THREE.MeshBasicMaterial;
   readonly archPointLight: THREE.PointLight;
   readonly treeWarmFillLight: THREE.PointLight;
@@ -203,6 +206,7 @@ export interface GlbTreeAssembly {
     readonly totalTriangles: number;
     readonly snappedBulbCount: number;
     readonly snowSampleCount: number;
+    readonly proceduralBuildMs?: number;
   };
   dispose(): void;
 }
