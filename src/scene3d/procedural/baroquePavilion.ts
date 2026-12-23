@@ -239,25 +239,32 @@ function buildMiniColonnadeTree(
   spruceCoreMat: THREE.Material,
   goldMat: THREE.Material,
   brightGoldMat: THREE.Material,
+  burgundyVelvetMat: THREE.Material,
   skirtMat: THREE.Material,
   redGlassMat: THREE.Material,
+  bulbMat: THREE.Material,
   geometries: THREE.BufferGeometry[],
   hasFeatheryNeedles: boolean,
 ): THREE.Group {
   const g = new THREE.Group();
 
-  // Checkered harlequin pedestal skirt
-  const skirtGeo = new THREE.CylinderGeometry(0.28, 0.31, 0.16, 16);
-  const rimGeo = new THREE.TorusGeometry(0.295, 0.015, 8, 24);
-  geometries.push(skirtGeo, rimGeo);
+  // Checkered harlequin pedestal skirt (open-ended cylinder avoids radial UV pinching on top cap!)
+  const skirtWallGeo = new THREE.CylinderGeometry(0.28, 0.31, 0.16, 24, 1, true);
+  const skirtTopCapGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.016, 24);
+  const rimGeo = new THREE.TorusGeometry(0.292, 0.015, 8, 28);
+  geometries.push(skirtWallGeo, skirtTopCapGeo, rimGeo);
 
-  const skirt = new THREE.Mesh(skirtGeo, skirtMat);
-  skirt.position.y = 0.08;
-  g.add(skirt);
+  const skirtWall = new THREE.Mesh(skirtWallGeo, skirtMat);
+  skirtWall.position.y = 0.08;
+  g.add(skirtWall);
+
+  const skirtTopCap = new THREE.Mesh(skirtTopCapGeo, burgundyVelvetMat);
+  skirtTopCap.position.y = 0.155;
+  g.add(skirtTopCap);
 
   const rim = new THREE.Mesh(rimGeo, goldMat);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.16;
+  rim.position.y = 0.162;
   g.add(rim);
 
   // Golden X-lattice lower railing wrapped around the mini tree base
@@ -287,34 +294,50 @@ function buildMiniColonnadeTree(
     }
   }
 
-  // Dark evergreen core (compact when feathery pine needle sprigs wrap the silhouette)
-  const coreScale = hasFeatheryNeedles ? 0.54 : 1.0;
-  const coreConeGeo = new THREE.ConeGeometry(0.29 * coreScale, 0.96, 12, 1);
-  geometries.push(coreConeGeo);
-  const coreCone = new THREE.Mesh(coreConeGeo, spruceCoreMat);
-  coreCone.position.y = 0.74;
-  g.add(coreCone);
+  // Slim dark shaded inner trunk core deeply buried inside dense pine needle tiers (never peeks out!)
+  const coreGeo = hasFeatheryNeedles
+    ? new THREE.CylinderGeometry(0.01, 0.095, 0.98, 12)
+    : new THREE.ConeGeometry(0.28, 1.0, 14, 1);
+  geometries.push(coreGeo);
+  const coreMesh = new THREE.Mesh(coreGeo, spruceCoreMat);
+  coreMesh.position.y = 0.69;
+  g.add(coreMesh);
 
-  // Tiny crimson & gold baubles perched on the outer needle tips
+  // Tiny crimson & gold baubles perched naturally on the plush outer pine needle silhouette
   const ballGeo = new THREE.SphereGeometry(0.024, 8, 6);
-  geometries.push(ballGeo);
-  for (let i = 0; i < 18; i++) {
-    const t = i / 17;
-    const y = 0.46 + t * 0.68;
-    const r = THREE.MathUtils.lerp(0.27, 0.075, t);
+  const miniBulbGeo = new THREE.SphereGeometry(0.013, 6, 5);
+  geometries.push(ballGeo, miniBulbGeo);
+  for (let i = 0; i < 24; i++) {
+    const t = i / 23;
+    const y = 0.28 + t * 0.88;
+    const r = THREE.MathUtils.lerp(0.25, 0.068, t);
     const a = i * 2.39996;
     const ball = new THREE.Mesh(ballGeo, i % 2 === 0 ? redGlassMat : brightGoldMat);
     ball.position.set(Math.sin(a) * r, y, Math.cos(a) * r);
     g.add(ball);
   }
+  for (let i = 0; i < 14; i++) {
+    const t = i / 13;
+    const y = 0.34 + t * 0.80;
+    const r = THREE.MathUtils.lerp(0.255, 0.072, t);
+    const a = i * 2.39996 + 1.15;
+    const bulb = new THREE.Mesh(miniBulbGeo, bulbMat);
+    bulb.position.set(Math.sin(a) * r, y, Math.cos(a) * r);
+    g.add(bulb);
+  }
 
-  // Miniature golden topper star
-  const miniStarGeo = new THREE.OctahedronGeometry(0.048, 0);
-  miniStarGeo.scale(0.85, 1.35, 0.45);
-  geometries.push(miniStarGeo);
-  const miniStar = new THREE.Mesh(miniStarGeo, brightGoldMat);
-  miniStar.position.y = 1.26;
-  g.add(miniStar);
+  // Faceted miniature 8-ray golden topper star matching the main crowning Bethlehem star
+  const miniStarGeo = new THREE.OctahedronGeometry(0.044, 0);
+  miniStarGeo.scale(0.95, 1.45, 0.42);
+  const miniStarCrossGeo = new THREE.OctahedronGeometry(0.036, 0);
+  miniStarCrossGeo.scale(1.35, 0.65, 0.40);
+  geometries.push(miniStarGeo, miniStarCrossGeo);
+  const miniStarA = new THREE.Mesh(miniStarGeo, brightGoldMat);
+  miniStarA.position.y = 1.27;
+  g.add(miniStarA);
+  const miniStarB = new THREE.Mesh(miniStarCrossGeo, brightGoldMat);
+  miniStarB.position.y = 1.27;
+  g.add(miniStarB);
 
   return g;
 }
@@ -865,8 +888,10 @@ export function buildBaroquePavilion(
       miniSpruceCoreMat,
       brushedGoldMat,
       brightGoldMat,
+      burgundyVelvetMat,
       skirtMat,
       redGlassMat,
+      pavilionBulbMat,
       geometries,
       hasFeatheryNeedles,
     );
@@ -954,27 +979,28 @@ export function buildBaroquePavilion(
       colors.push((pinePalette[i % pinePalette.length] ?? pinePalette[0]!).clone().multiplyScalar(0.92 + rng() * 0.16));
     }
 
-    // 4b. Lush tiered pine sprigs wrapping all 6 colonnade mini Christmas trees
-    const miniTiers = 16;
+    // 4b. Dense plush layered pine needle canopy wrapping all 6 colonnade mini trees (from velvet base to star!)
+    const miniTiers = 24;
     for (const placement of miniTreePlacements) {
       for (let tier = 0; tier < miniTiers; tier++) {
         const t = tier / (miniTiers - 1);
-        const y = THREE.MathUtils.lerp(0.42, 1.19, t);
-        const r = THREE.MathUtils.lerp(0.145, 0.022, t);
-        const count = Math.max(5, Math.round(11 - t * 6));
+        const y = THREE.MathUtils.lerp(0.21, 1.21, t);
+        // Root sprigs deeply inside the slim trunk core so outward needles form a full, natural conical silhouette
+        const r = THREE.MathUtils.lerp(0.078, 0.006, Math.pow(t, 0.92));
+        const count = Math.max(8, Math.round(20 - t * 11));
         const phase = tier * 2.39996 + placement.rotY;
 
         for (let k = 0; k < count; k++) {
-          const ang = phase + (k / count) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+          const ang = phase + (k / count) * Math.PI * 2 + (rng() - 0.5) * 0.24;
           const wx = placement.position.x + Math.sin(ang) * r;
           const wz = placement.position.z + Math.cos(ang) * r;
-          const s = THREE.MathUtils.lerp(0.50, 0.28, t) * (0.86 + rng() * 0.28);
+          const s = THREE.MathUtils.lerp(0.62, 0.22, t) * (0.85 + rng() * 0.28);
 
-          dummy.position.set(wx, y + (rng() - 0.5) * 0.025, wz);
+          dummy.position.set(wx, y + (rng() - 0.5) * 0.018, wz);
           dummy.rotation.set(0, ang, 0);
-          dummy.rotateX(0.18 * (1 - t * 0.6) + (rng() - 0.5) * 0.2);
-          dummy.rotateZ((rng() - 0.5) * 0.3);
-          dummy.scale.set(s, s * 0.9, s);
+          dummy.rotateX(0.24 * (1 - t * 0.65) + (rng() - 0.5) * 0.22);
+          dummy.rotateZ((rng() - 0.5) * 0.32);
+          dummy.scale.set(s * (0.92 + rng() * 0.18), s * 0.92, s);
           dummy.updateMatrix();
           matrices.push(dummy.matrix.clone());
           const col = pinePalette[Math.floor(rng() * pinePalette.length)] ?? pinePalette[0]!;
