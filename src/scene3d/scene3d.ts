@@ -698,6 +698,12 @@ export class ChristmasTree3DStage {
     this.nebulaTree.setGestureField(input);
   }
 
+  public nudgeNebulaOrbitFromGesture(deltaAzimuthRad: number): void {
+    if (!this.nebulaOrbitFree || !Number.isFinite(deltaAzimuthRad)) return;
+    this.cameraRig.targetAzimuth += deltaAzimuthRad;
+    this.cameraRig.idleSinceOrbitSec = 0;
+  }
+
   private updateNebulaPointerFromClient(clientX: number, clientY: number, active: boolean): void {
     if (!this.nebulaOrbitFree || !active) {
       this.nebulaTree.setPointerWorld(null, false);

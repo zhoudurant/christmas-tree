@@ -156,19 +156,24 @@ export function buildNebulaParticleAttributes(
       size = rand(0.135, 0.255);
       t = rng();
     } else if (roll < 0.239) {
-      // 2.4% crowning 5-point Bethlehem star (crisp outline + gentle interior stardust)
+      // 2.4% crowning 5-point Bethlehem star formed purely by crisp stardust particles (no solid 2D polygon sprite!)
       kind = 3;
-      const ang = rng() * Math.PI * 2;
-      const seg = (Math.PI * 2) / 5;
-      const loc = ang % seg;
-      const edge = (STAR_R * Math.cos(Math.PI / 5)) / Math.cos(loc - Math.PI / 5);
-      const rr = rng() < 0.7 ? edge * (0.9 + rng() * 0.1) : edge * Math.pow(rng(), 0.85);
-      // Orient star cleanly with top spike pointing straight up (+Y)
-      const rotAng = ang + Math.PI / 10;
-      x = Math.cos(rotAng) * rr;
-      y = TREE_H + 0.42 + Math.sin(rotAng) * rr;
-      z = rand(-0.095, 0.095);
-      size = rand(0.065, 0.125);
+      const outerR = STAR_R * 1.12;
+      const innerR = outerR * 0.4;
+      const edgeIdx = Math.floor(rng() * 10);
+      const a0 = Math.PI / 2 + (edgeIdx * Math.PI) / 5;
+      const a1 = Math.PI / 2 + ((edgeIdx + 1) * Math.PI) / 5;
+      const r0 = edgeIdx % 2 === 0 ? outerR : innerR;
+      const r1 = edgeIdx % 2 === 0 ? innerR : outerR;
+      const u = rng();
+      const ex = Math.cos(a0) * r0 * (1 - u) + Math.cos(a1) * r1 * u;
+      const ey = Math.sin(a0) * r0 * (1 - u) + Math.sin(a1) * r1 * u;
+      // 76% crisp star contour + 24% sparkling inner starlight fill
+      const fillK = rng() < 0.76 ? rand(0.94, 1.03) : Math.pow(rng(), 0.7) * 0.88;
+      x = ex * fillK + rand(-0.014, 0.014);
+      y = TREE_H + 0.46 + ey * fillK + rand(-0.014, 0.014);
+      z = rand(-0.075, 0.075) * (0.4 + 0.6 * (1 - fillK));
+      size = rand(0.068, 0.132);
       t = rng();
     } else if (roll < 0.261) {
       // 2.2% tier-rim golden edge highlight rings
@@ -314,64 +319,6 @@ function createStarFlareTexture(): THREE.CanvasTexture {
       g.closePath();
       g.fill();
     }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createStarShapeTexture(): THREE.CanvasTexture {
-  const S = 256;
-  const tmp = document.createElement('canvas');
-  tmp.width = S;
-  tmp.height = S;
-  const t = tmp.getContext('2d');
-  const cx = S / 2;
-  if (t) {
-    t.translate(cx, cx);
-    const R1 = S * 0.42;
-    const R2 = R1 * 0.44;
-    t.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI) / 5;
-      const rr = i % 2 === 0 ? R1 : R2;
-      const px = Math.cos(a) * rr;
-      const py = Math.sin(a) * rr;
-      if (i === 0) t.moveTo(px, py);
-      else t.lineTo(px, py);
-    }
-    t.closePath();
-    const grd = t.createLinearGradient(0, -R1, 0, R1);
-    grd.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grd.addColorStop(0.45, 'rgba(255,238,200,0.85)');
-    grd.addColorStop(1, 'rgba(255,200,120,0.68)');
-    t.fillStyle = grd;
-    t.fill();
-  }
-
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d');
-  if (g) {
-    const passes: ReadonlyArray<readonly [number, number]> = [
-      [14, 0.5],
-      [7, 0.62],
-      [2, 0.52],
-    ];
-    for (const [blurPx, alpha] of passes) {
-      g.globalAlpha = alpha;
-      g.filter = `blur(${blurPx}px)`;
-      g.drawImage(tmp, 0, 0);
-    }
-    g.filter = 'none';
-    g.globalAlpha = 1;
-    const rg = g.createRadialGradient(cx, cx, 0, cx, cx, S * 0.16);
-    rg.addColorStop(0, 'rgba(255,255,252,0.95)');
-    rg.addColorStop(0.4, 'rgba(255,240,205,0.5)');
-    rg.addColorStop(1, 'rgba(255,220,160,0)');
-    g.fillStyle = rg;
-    g.fillRect(0, 0, S, S);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -569,9 +516,8 @@ export class NebulaChristmasTree3D {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
 
-  // Crowning star & ambient emerald heart sprites (visible once nebula tree blooms)
+  // Crowning star flare & ambient emerald heart sprites (pure particle star, no solid 2D polygon overlay)
   private readonly treeHaloSprite: THREE.Sprite;
-  private readonly treeStarSprite: THREE.Sprite;
   private readonly treeCoreSprite: THREE.Sprite;
 
   // Singularity core orb & swirling accretion halo (visible during gathering & singularity_ready)
@@ -585,7 +531,6 @@ export class NebulaChristmasTree3D {
 
   private readonly glowTex: THREE.CanvasTexture;
   private readonly flareTex: THREE.CanvasTexture;
-  private readonly starShapeTex: THREE.CanvasTexture;
 
   private readonly uniforms: {
     uTime: { value: number };
@@ -672,9 +617,8 @@ export class NebulaChristmasTree3D {
       [1, 'rgba(255,220,180,0)'],
     ]);
     this.flareTex = createStarFlareTexture();
-    this.starShapeTex = createStarShapeTexture();
 
-    // 1. Crowning star flare & soft 5-point glow sprite
+    // 1. Subtle crowning star flare behind pure-particle 5-point star
     this.treeHaloSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.flareTex,
@@ -686,26 +630,10 @@ export class NebulaChristmasTree3D {
         opacity: 0,
       }),
     );
-    this.treeHaloSprite.position.set(0, TREE_H + 0.42, 0);
-    this.treeHaloSprite.scale.set(2.1, 2.1, 1);
+    this.treeHaloSprite.position.set(0, TREE_H + 0.46, 0);
+    this.treeHaloSprite.scale.set(1.65, 1.65, 1);
     this.treeHaloSprite.renderOrder = 5;
     this.group.add(this.treeHaloSprite);
-
-    this.treeStarSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.starShapeTex,
-        color: new THREE.Color(0xfff3cc),
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        depthTest: false,
-        opacity: 0,
-      }),
-    );
-    this.treeStarSprite.position.set(0, TREE_H + 0.42, 0.08);
-    this.treeStarSprite.scale.set(1.75, 1.75, 1);
-    this.treeStarSprite.renderOrder = 6;
-    this.group.add(this.treeStarSprite);
 
     // 2. Subtle emerald volumetric heart glow behind the 7-tier particle canopy
     this.treeCoreSprite = new THREE.Sprite(
@@ -917,21 +845,17 @@ export class NebulaChristmasTree3D {
         coreBuild * 0.44 * (inNebula ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
     }
 
-    // 2. Particle tree crowning star & ambient emerald core sprites (fade in cleanly as tree settles)
+    // 2. Particle tree crowning soft flare & ambient emerald core sprites (fade in cleanly as tree settles)
     const starEnv = inNebula
       ? THREE.MathUtils.smoothstep(bloomProgress, 0.58, 0.98) * nebulaFade * (1 - this.uniforms.uSpread.value * 0.85)
       : 0;
     const starTwinkle = 0.88 + 0.12 * Math.sin(elapsedTime * 2.7);
 
     this.treeHaloSprite.visible = starEnv > 0.005;
-    this.treeStarSprite.visible = starEnv > 0.005;
     this.treeCoreSprite.visible = starEnv > 0.005;
     if (starEnv > 0.005) {
-      this.treeHaloSprite.material.opacity = 0.52 * starEnv * starTwinkle;
-      this.treeHaloSprite.scale.setScalar(1.95 * (0.85 + 0.15 * starTwinkle));
-
-      this.treeStarSprite.material.opacity = 0.46 * starEnv * starTwinkle;
-      this.treeStarSprite.scale.setScalar(1.62 * (0.9 + 0.1 * starTwinkle));
+      this.treeHaloSprite.material.opacity = 0.36 * starEnv * starTwinkle;
+      this.treeHaloSprite.scale.setScalar(1.62 * (0.88 + 0.12 * starTwinkle));
 
       this.treeCoreSprite.material.opacity = 0.14 * starEnv;
     }
@@ -942,9 +866,7 @@ export class NebulaChristmasTree3D {
     this.material.dispose();
     this.glowTex.dispose();
     this.flareTex.dispose();
-    this.starShapeTex.dispose();
     this.treeHaloSprite.material.dispose();
-    this.treeStarSprite.material.dispose();
     this.treeCoreSprite.material.dispose();
     this.singularityCoreSprite.material.dispose();
     this.singularityFlareSprite.material.dispose();

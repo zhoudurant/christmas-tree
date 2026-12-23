@@ -8,6 +8,11 @@ import {
   stepSimulation,
 } from './engine/physics';
 import type { NebulaAction, TreeSimulationState } from './engine/types';
+import {
+  CameraGestureService,
+  type CameraGestureStatus,
+} from './gesture/cameraGestureService';
+import type { GestureOutput } from './gesture/gestureController';
 import type { NebulaGestureFieldInput } from './scene3d/nebulaTree3d';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import {
@@ -80,6 +85,13 @@ async function bootstrap(): Promise<void> {
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
+  const gestureBtn = requireElement<HTMLButtonElement>('gestureBtn');
+  const gestureCamPanel = requireElement<HTMLElement>('gestureCamPanel');
+  const gestureVideo = requireElement<HTMLVideoElement>('gestureVideo');
+  const gestureCanvas = requireElement<HTMLCanvasElement>('gestureCanvas');
+  const gestureBadge = requireElement<HTMLElement>('gestureBadge');
+  const gestureCloseBtn = requireElement<HTMLButtonElement>('gestureCloseBtn');
+  const gestureToast = requireElement<HTMLElement>('gestureToast');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
   const nebulaEnterBtn = requireElement<HTMLButtonElement>('nebulaEnterBtn');
@@ -426,6 +438,7 @@ async function bootstrap(): Promise<void> {
   let lastNightAttr = '';
   let lastNebulaGatherAttr = '';
   let lastNebulaParticlesAttr = '';
+  let lastGestureStatusAttr = 'idle';
   let lastModelReady = '';
   let lastDrawCalls = '';
   let lastTriangles = '';
@@ -565,7 +578,173 @@ async function bootstrap(): Promise<void> {
     triggerNebulaAction({ kind: 'exit_nebula', source: 'button' });
   });
 
-  // Expose decoupled gesture-ready bridge so future camera hand-gesture modules plug in cleanly
+  // === Local On-Device Camera Hand Gesture Controller (lazy-loaded on click) ===
+  let gestureToastTimerId: number | null = null;
+  const showGestureToast = (msg: string, durationMs = 2600): void => {
+    if (!msg) return;
+    gestureToast.textContent = msg;
+    gestureToast.classList.add('is-visible');
+    gestureToast.setAttribute('aria-hidden', 'false');
+    if (gestureToastTimerId !== null) {
+      window.clearTimeout(gestureToastTimerId);
+    }
+    gestureToastTimerId = window.setTimeout(() => {
+      gestureToastTimerId = null;
+      gestureToast.classList.remove('is-visible');
+      gestureToast.setAttribute('aria-hidden', 'true');
+    }, durationMs);
+  };
+
+  let gestureActiveFistGather = false;
+  let gestureFistPhaseRad = 0;
+  let lastGestureHandCx: number | null = null;
+  let lastGesturePulseMs = 0;
+
+  const syncGestureStatusUi = (status: CameraGestureStatus, message: string): void => {
+    if (status !== lastGestureStatusAttr) {
+      lastGestureStatusAttr = status;
+      appShell.dataset.gestureStatus = status;
+    }
+    gestureCamPanel.dataset.status = status;
+    const panelVisible = status === 'loading' || status === 'running';
+    gestureCamPanel.setAttribute('aria-hidden', String(!panelVisible));
+    gestureBtn.setAttribute('aria-pressed', String(status === 'running'));
+    gestureBtn.classList.toggle('is-loading', status === 'loading');
+    gestureBtn.setAttribute(
+      'aria-label',
+      status === 'running' ? '手势识别已开启，点击关闭' : '开启摄像头手势识别',
+    );
+    if (status === 'idle' || status === 'error') {
+      gestureActiveFistGather = false;
+      lastGestureHandCx = null;
+      stage.setNebulaGestureField({ handActive: 0, curl: 0 });
+    }
+    if (message) {
+      showGestureToast(message, status === 'error' ? 3600 : 2400);
+    }
+  };
+
+  const handleGestureFrame = (out: GestureOutput): void => {
+    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) {
+      gestureActiveFistGather = false;
+      return;
+    }
+
+    if (!out.committed) {
+      gestureActiveFistGather = false;
+      lastGestureHandCx = null;
+      stage.setNebulaGestureField({ handActive: 0, curl: 0 });
+      return;
+    }
+
+    // 1. In lit realistic scene, holding a closed fist gently gathers the scene into the center singularity
+    if (state.phase === 'lit_complete' || state.phase === 'gathering_nebula') {
+      gestureActiveFistGather = out.label === 'fist';
+      lastGestureHandCx = null;
+      return;
+    }
+    gestureActiveFistGather = false;
+
+    // 2. At singularity_ready, opening palm (five) or pinch/ok triggers the 26,000-particle nebula bloom!
+    if (state.phase === 'singularity_ready') {
+      if (out.label === 'five' || out.label === 'pinch' || out.label === 'ok') {
+        sound.unlock();
+        syncMuteButton();
+        if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
+          showGestureToast('星云已由手势唤醒 · 张手散开 / 握拳成树', 2800);
+        }
+      }
+      lastGestureHandCx = null;
+      return;
+    }
+
+    // 3. Inside 26,000-particle nebula mode: full hand force-field + galaxy spread + 360° orbit control
+    if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
+      const useTip = out.label === 'point';
+      const nx = useTip ? out.tipX : out.cx;
+      const ny = useTip ? out.tipY : out.cy;
+      const worldHandPos = {
+        x: (nx - 0.5) * 8.4,
+        y: 0.65 + (1 - ny) * 6.4,
+        z: 1.5,
+      };
+
+      // Smooth horizontal palm movement gently orbits the 360° nebula tree
+      if (lastGestureHandCx !== null) {
+        const dx = out.cx - lastGestureHandCx;
+        if (Math.abs(dx) > 0.0025 && Math.abs(dx) < 0.25) {
+          stage.nudgeNebulaOrbitFromGesture(dx * 2.8);
+        }
+      }
+      lastGestureHandCx = out.cx;
+
+      const now = performance.now();
+      if (out.label === 'five') {
+        stage.setNebulaGestureField({
+          spread: 1,
+          handPos: worldHandPos,
+          handActive: 0.9,
+          handMode: 1,
+          handPower: 0.95,
+          curl: 1.15,
+        });
+      } else if (out.label === 'fist') {
+        stage.setNebulaGestureField({
+          spread: 0,
+          handPos: worldHandPos,
+          handActive: 0.68,
+          handMode: 2,
+          handPower: 0.72,
+          curl: -0.42,
+        });
+      } else if (out.label === 'point') {
+        stage.setNebulaGestureField({
+          handPos: worldHandPos,
+          handActive: 0.88,
+          handMode: 1,
+          handPower: 0.78,
+          curl: 0.22,
+        });
+      } else if (out.label === 'two' || out.label === 'ok' || out.label === 'pinch') {
+        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
+        if (canPulse) {
+          lastGesturePulseMs = now;
+        }
+        stage.setNebulaGestureField({
+          handPos: worldHandPos,
+          handActive: 0.75,
+          handMode: 1,
+          handPower: 0.85,
+          curl: 0.75,
+          triggerPulseAt: canPulse ? worldHandPos : null,
+        });
+      }
+    }
+  };
+
+  const gestureService = new CameraGestureService(
+    gestureVideo,
+    gestureCanvas,
+    gestureBadge,
+    {
+      onStatusChange: syncGestureStatusUi,
+      onGestureFrame: (out) => handleGestureFrame(out),
+    },
+  );
+  appShell.dataset.gestureStatus = 'idle';
+
+  gestureBtn.addEventListener('click', () => {
+    if (!isModelReady || !hasEntered || isContextLost) return;
+    sound.unlock();
+    syncMuteButton();
+    void gestureService.toggle();
+  });
+
+  gestureCloseBtn.addEventListener('click', () => {
+    gestureService.stop();
+  });
+
+  // Expose decoupled gesture-ready bridge so automated tests & external gesture adapters plug in cleanly
   (
     window as Window & {
       __christmasTreeNebula?: {
@@ -574,6 +753,8 @@ async function bootstrap(): Promise<void> {
         getPhase: () => TreeSimulationState['phase'];
         getGatherProgress: () => number;
         getBloomProgress: () => number;
+        getGestureStatus: () => CameraGestureStatus;
+        simulateGesture: (out: GestureOutput) => void;
       };
     }
   ).__christmasTreeNebula = {
@@ -582,6 +763,8 @@ async function bootstrap(): Promise<void> {
     getPhase: () => state.phase,
     getGatherProgress: () => state.nebulaGatherProgress,
     getBloomProgress: () => state.nebulaBloomProgress,
+    getGestureStatus: () => gestureService.getStatus(),
+    simulateGesture: (out) => handleGestureFrame(out),
   };
 
   muteBtn.addEventListener('click', () => {
@@ -732,7 +915,20 @@ async function bootstrap(): Promise<void> {
         }
       } else {
         const sample = slider.sample(clampedDt);
-        const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
+        // When camera gesture holds a closed fist after full illumination (and user isn't dragging the slider),
+        // synthesize a smooth oscillatory gather drive so users can collapse into the singularity hands-free.
+        let drivePos = sample.position;
+        let driveDragging = sample.isDragging;
+        if (
+          !sample.isDragging &&
+          gestureActiveFistGather &&
+          (state.phase === 'lit_complete' || state.phase === 'gathering_nebula')
+        ) {
+          gestureFistPhaseRad += clampedDt * Math.PI * 2 * 1.45;
+          drivePos = Math.sin(gestureFistPhaseRad) * 0.74;
+          driveDragging = true;
+        }
+        const input = sanitizeSliderInput(drivePos, clampedDt, driveDragging);
         const result = stepSimulation(state, input);
         state = result.state;
 

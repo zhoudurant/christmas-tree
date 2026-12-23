@@ -211,18 +211,21 @@ describe('WebGL context loss / restore overlay recovery state machine', () => {
 describe('Static deployment _headers security & cache guardrails', () => {
   const content = headersContent;
 
-  it('uses immutable caching only for hash-versioned /models/* and bounded revalidation for unhashed /basis/*', () => {
+  it('uses immutable caching only for hash-versioned /models/* and bounded revalidation for unhashed /basis/* and /mediapipe/*', () => {
     const basisBlock = content.match(/\/basis\/\*[\s\S]*?(?=\n\/|$)/)?.[0] ?? '';
+    const mediapipeBlock = content.match(/\/mediapipe\/\*[\s\S]*?(?=\n\/|$)/)?.[0] ?? '';
     const modelsBlock = content.match(/\/models\/\*[\s\S]*?(?=\n\/|$)/)?.[0] ?? '';
     expect(basisBlock).toContain('stale-while-revalidate');
     expect(basisBlock).not.toContain('immutable');
+    expect(mediapipeBlock).toContain('stale-while-revalidate');
     expect(modelsBlock).toContain('max-age=31536000, immutable');
   });
 
-  it('includes baseline security headers compatible with KTX2Loader Blob workers, WASM, and CF beacon', () => {
+  it('includes baseline security headers compatible with KTX2Loader Blob workers, WASM, local camera gestures, and CF beacon', () => {
     expect(content).toContain('X-Content-Type-Options: nosniff');
     expect(content).toContain('Referrer-Policy:');
     expect(content).toContain('X-Frame-Options: DENY');
+    expect(content).toContain('Permissions-Policy: camera=(self)');
     expect(content).toContain("worker-src 'self' blob:");
     expect(content).toContain("'unsafe-eval'");
     expect(content).toContain("'wasm-unsafe-eval'");
