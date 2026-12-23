@@ -246,7 +246,8 @@ export function buildProceduralFoliageCanopy(
 
     for (let tier = 0; tier < tierCount; tier++) {
       const t = tier / Math.max(1, tierCount - 1);
-      const y = THREE.MathUtils.lerp(metrics.baseY + 0.08, metrics.topY - 0.08, t);
+      // Start outer boughs cleanly above the side baroque plaques (y >= 1.66) so needles never poke through plaques
+      const y = THREE.MathUtils.lerp(metrics.baseY + 0.14, metrics.topY - 0.08, t);
       const r = evalTreeConeRadius(metrics, y) + radialOffset;
       const circumference = 2 * Math.PI * Math.max(0.14, r);
       const countInTier = Math.max(7, Math.round(circumference * densityPerMeter));
@@ -254,8 +255,8 @@ export function buildProceduralFoliageCanopy(
 
       for (let i = 0; i < countInTier; i++) {
         const angle = tierPhase + (i / countInTier) * Math.PI * 2 + (rng() - 0.5) * 0.14;
-        const yJitter = (rng() - 0.5) * 0.085;
-        const py = Math.max(metrics.baseY + 0.04, Math.min(metrics.topY - 0.04, y + yJitter));
+        const yJitter = (rng() - 0.5) * 0.075;
+        const py = Math.max(metrics.baseY + 0.12, Math.min(metrics.topY - 0.04, y + yJitter));
         const pr = evalTreeConeRadius(metrics, py) + radialOffset + (rng() - 0.5) * 0.045;
         const wx = metrics.axisX + Math.sin(angle) * pr;
         const wz = metrics.axisZ + Math.cos(angle) * pr;

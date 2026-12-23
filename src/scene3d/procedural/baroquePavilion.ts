@@ -640,17 +640,17 @@ export function buildBaroquePavilion(
   }
 
   // Overhead portico ceiling connecting the front baroque marquee (z=1.76) seamlessly to the main pavilion ceiling
-  // so low-angle & side views never see a sky gap above the arch while keeping the entire space underneath hollow!
-  const porticoRoofGeo = new THREE.BoxGeometry(1.52, 0.13, 0.86);
-  const porticoTrimGeo = new THREE.BoxGeometry(1.56, 0.032, 0.90);
+  // Sized neatly between the two front columns so it NEVER clips any side baroque plaques!
+  const porticoRoofGeo = new THREE.BoxGeometry(1.38, 0.12, 0.78);
+  const porticoTrimGeo = new THREE.BoxGeometry(1.42, 0.030, 0.82);
   geometries.push(porticoRoofGeo, porticoTrimGeo);
 
   const porticoRoof = new THREE.Mesh(porticoRoofGeo, burgundyVelvetMat);
-  porticoRoof.position.set(0, 1.45, -0.05);
+  porticoRoof.position.set(0, 1.45, -0.02);
   theaterGroup.add(porticoRoof);
 
   const porticoTrim = new THREE.Mesh(porticoTrimGeo, brushedGoldMat);
-  porticoTrim.position.set(0, 1.385, -0.05);
+  porticoTrim.position.set(0, 1.388, -0.02);
   theaterGroup.add(porticoTrim);
 
   // Scalloped upper valance swag curtain inside arch (leaves lower 0..1.18 completely hollow!)
@@ -725,6 +725,23 @@ export function buildBaroquePavilion(
   geometries.push(goldFrameGeo);
   plaqueGroup.add(new THREE.Mesh(goldFrameGeo, brushedGoldMat));
 
+  let sharedReliefMat: THREE.MeshPhysicalMaterial | null = null;
+  const createNormalizedReliefGeo = (shape: THREE.Shape, curveSegments: number): THREE.BufferGeometry => {
+    const geo = new THREE.ShapeGeometry(shape, curveSegments);
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const bw = Math.max(0.001, bb.max.x - bb.min.x);
+    const bh = Math.max(0.001, bb.max.y - bb.min.y);
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
+    const pAttr = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pAttr.count; i++) {
+      uvAttr.setXY(i, (pAttr.getX(i) - bb.min.x) / bw, (pAttr.getY(i) - bb.min.y) / bh);
+    }
+    uvAttr.needsUpdate = true;
+    geometries.push(geo);
+    return geo;
+  };
+
   if (mode === 'b1') {
     const velvetInlayGeo = new THREE.ExtrudeGeometry(innerShape, {
       depth: 0.05,
@@ -742,24 +759,12 @@ export function buildBaroquePavilion(
     scroll3D.position.set(0, 0.01, 0.068);
     plaqueGroup.add(scroll3D);
   } else {
-    // B2 & Hybrid both use the crisp 1024x512 baroque gold filigree normal/metalness relief backing
+    // B2 & Hybrid both share the crisp 1024x512 baroque gold filigree normal/metalness relief across ALL plaques!
     const scrollMaps = createBaroqueScrollMaps();
     disposables.push(scrollMaps);
 
-    const reliefGeo = new THREE.ShapeGeometry(innerShape, 24);
-    reliefGeo.computeBoundingBox();
-    const bb = reliefGeo.boundingBox!;
-    const bw = Math.max(0.001, bb.max.x - bb.min.x);
-    const bh = Math.max(0.001, bb.max.y - bb.min.y);
-    const uvAttr = reliefGeo.attributes.uv as THREE.BufferAttribute;
-    const pAttr = reliefGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pAttr.count; i++) {
-      uvAttr.setXY(i, (pAttr.getX(i) - bb.min.x) / bw, (pAttr.getY(i) - bb.min.y) / bh);
-    }
-    uvAttr.needsUpdate = true;
-    geometries.push(reliefGeo);
-
-    const reliefMat = new THREE.MeshPhysicalMaterial({
+    const reliefGeo = createNormalizedReliefGeo(innerShape, 24);
+    sharedReliefMat = new THREE.MeshPhysicalMaterial({
       map: scrollMaps.colorMap,
       normalMap: scrollMaps.normalMap,
       normalScale: new THREE.Vector2(1.9, 1.9),
@@ -772,16 +777,16 @@ export function buildBaroquePavilion(
       sheenColor: new THREE.Color('#c84456'),
       envMapIntensity: 1.38,
     });
-    patchGlbMaterialWithHolidayEffects(reliefMat, uniforms, {
+    patchGlbMaterialWithHolidayEffects(sharedReliefMat, uniforms, {
       enableSnow: true,
       enableTextureLights: false,
       snowStrength: 0.45,
       cacheKey: 'proc-baroque-relief-b2-v2',
       materialRole: 'ornament',
     });
-    materials.push(reliefMat);
+    materials.push(sharedReliefMat);
 
-    const reliefPlate = new THREE.Mesh(reliefGeo, reliefMat);
+    const reliefPlate = new THREE.Mesh(reliefGeo, sharedReliefMat);
     reliefPlate.position.set(0, 0, 0.062);
     plaqueGroup.add(reliefPlate);
 
@@ -803,7 +808,8 @@ export function buildBaroquePavilion(
   // =========================================================================
   // 3. OPEN HOLLOW BAROQUE COLONNADE PAVILION & MINI CHRISTMAS TREES (360° SEE-THROUGH!)
   // =========================================================================
-  const wingAnglesDeg = [-155, -116, -78, -42, 42, 78, 118, 155];
+  // 6 symmetric colonnade bays starting at ±66° so front portico roof & giant bear candy cane have wide clearance!
+  const wingAnglesDeg = [-156, -112, -66, 66, 112, 156];
   const wingRadius = 1.66;
   const miniTreePlacements: MiniTreeNeedlePlacement[] = [];
 
@@ -822,9 +828,9 @@ export function buildBaroquePavilion(
   staticRoot.add(pavFloorRim);
 
   // Overhead canopy ceiling ring & recessed burgundy coffered soffit (y = 1.38..1.52) supporting the tree above
-  // while keeping the entire interior from y = 0.04 to y = 1.36 completely hollow & see-through!
-  const canopyCeilingGeo = new THREE.CylinderGeometry(1.46, 1.48, 0.14, 40);
-  const canopyGoldRingOuterGeo = new THREE.TorusGeometry(1.47, 0.028, 10, 48);
+  // Outer radius matches side plaque mount so side plaques sit flush on the eaves with zero gap or clipping!
+  const canopyCeilingGeo = new THREE.CylinderGeometry(1.60, 1.62, 0.14, 44);
+  const canopyGoldRingOuterGeo = new THREE.TorusGeometry(1.61, 0.028, 10, 52);
   const canopyGoldRingInnerGeo = new THREE.TorusGeometry(0.92, 0.022, 8, 36);
   geometries.push(canopyCeilingGeo, canopyGoldRingOuterGeo, canopyGoldRingInnerGeo);
 
@@ -850,7 +856,7 @@ export function buildBaroquePavilion(
   staticRoot.add(ceilingMedallion);
 
   // Ring of classical golden colonnade pillars supporting the upper canopy with wide open sightlines between them
-  const colonnadePillarAnglesDeg = [-155, -110, -64, 64, 110, 155];
+  const colonnadePillarAnglesDeg = [-156, -112, -66, 66, 112, 156];
   const pillarRadius = 1.42;
   for (const pDeg of colonnadePillarAnglesDeg) {
     const pRad = THREE.MathUtils.degToRad(pDeg);
@@ -871,18 +877,33 @@ export function buildBaroquePavilion(
   }
 
   // Short upper velvet frieze valance hanging ONLY along the top eaves (y = 1.24..1.38), leaving 0.04..1.24 open air!
-  const upperValanceBandGeo = new THREE.CylinderGeometry(1.43, 1.41, 0.14, 36, 1, true, Math.PI * 0.20, Math.PI * 1.60);
+  const upperValanceBandGeo = new THREE.CylinderGeometry(1.52, 1.50, 0.14, 36, 1, true, Math.PI * 0.28, Math.PI * 1.44);
   geometries.push(upperValanceBandGeo);
   const upperValanceBand = new THREE.Mesh(upperValanceBandGeo, curtainMat);
   upperValanceBand.position.set(axisX, 1.31, axisZ);
   staticRoot.add(upperValanceBand);
 
+  // Shared geometry templates for all 6 ornate baroque side plaques (matching the front centerpiece quality!)
+  const sidePlaqueW = 0.96;
+  const sidePlaqueH = 0.34;
+  const sideOuterShape = buildBaroquePlaqueShape(sidePlaqueW + 0.06, sidePlaqueH + 0.05);
+  const sideInnerShape = buildBaroquePlaqueShape(sidePlaqueW - 0.02, sidePlaqueH - 0.02);
+  const sideFrameGeo = new THREE.ExtrudeGeometry(sideOuterShape, {
+    depth: 0.048,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.015,
+    bevelSegments: 3,
+    curveSegments: 18,
+  });
+  sideFrameGeo.translate(0, 0, -0.024);
+  geometries.push(sideFrameGeo);
+  const sideReliefGeo = createNormalizedReliefGeo(sideInnerShape, 18);
+
   for (const deg of wingAnglesDeg) {
     const rad = THREE.MathUtils.degToRad(deg);
     const mx = axisX + Math.sin(rad) * wingRadius;
     const mz = axisZ + Math.cos(rad) * wingRadius;
-    // Preserve clean air gap beside the right-side giant bear box
-    if (mx > 0.78 && mz > 0.1) continue;
 
     const miniTree = buildMiniColonnadeTree(
       miniSpruceCoreMat,
@@ -900,32 +921,34 @@ export function buildBaroquePavilion(
     staticRoot.add(miniTree);
     miniTreePlacements.push({ position: new THREE.Vector3(mx, 0, mz), rotY: rad });
 
-    // Ornate curved baroque burgundy-and-gold fascia panel mounted on the upper colonnade eaves
-    const sidePlaqueW = 0.88;
-    const sidePlaqueH = 0.34;
-    const sideShape = buildBaroquePlaqueShape(sidePlaqueW, sidePlaqueH);
-    const sideGeo = new THREE.ExtrudeGeometry(sideShape, {
-      depth: 0.045,
-      bevelEnabled: true,
-      bevelThickness: 0.015,
-      bevelSize: 0.014,
-      bevelSegments: 2,
-      curveSegments: 14,
-    });
-    geometries.push(sideGeo);
+    // Ornate baroque side plaque seated cleanly outside the eaves (r = 1.66, y = 1.35) so neither pine boughs
+    // nor portico roof nor giant bear ever clip it — decorated with matching gold-leaf relief + 3D scrollwork!
+    const sidePlaqueGroup = new THREE.Group();
+    const fx = axisX + Math.sin(rad) * 1.66;
+    const fz = axisZ + Math.cos(rad) * 1.66;
+    sidePlaqueGroup.position.set(fx, 1.35, fz);
+    sidePlaqueGroup.rotation.y = rad;
+    staticRoot.add(sidePlaqueGroup);
 
-    const sideFrame = new THREE.Mesh(sideGeo, brushedGoldMat);
-    const fx = axisX + Math.sin(rad) * 1.48;
-    const fz = axisZ + Math.cos(rad) * 1.48;
-    sideFrame.position.set(fx, 1.44, fz);
-    sideFrame.rotation.y = rad;
-    staticRoot.add(sideFrame);
+    sidePlaqueGroup.add(new THREE.Mesh(sideFrameGeo, brushedGoldMat));
 
-    const inlayGeo = new THREE.ShapeGeometry(buildBaroquePlaqueShape(sidePlaqueW - 0.1, sidePlaqueH - 0.09), 12);
-    geometries.push(inlayGeo);
-    const inlay = new THREE.Mesh(inlayGeo, burgundyVelvetMat);
-    inlay.position.set(0, 0, 0.062);
-    sideFrame.add(inlay);
+    const sideInlay = new THREE.Mesh(sideReliefGeo, sharedReliefMat ?? burgundyVelvetMat);
+    sideInlay.position.set(0, 0, 0.042);
+    sidePlaqueGroup.add(sideInlay);
+
+    if (mode === 'hybrid' || mode === 'b1') {
+      const sideScroll3D = build3DBaroqueScrollworkGroup(brushedGoldMat, brightGoldMat, geometries, 0.92);
+      sideScroll3D.scale.set(0.57, 0.62, 0.68);
+      sideScroll3D.position.set(0, 0.006, 0.045);
+      sidePlaqueGroup.add(sideScroll3D);
+    }
+
+    // Matching warm marquee bulbs tucked under every side baroque plaque cornice
+    for (let bi = -2; bi <= 2; bi++) {
+      const sb = new THREE.Mesh(bulbGeo, pavilionBulbMat);
+      sb.position.set(bi * 0.165, -0.145 + Math.cos((bi / 2) * Math.PI * 0.5) * 0.04, 0.046);
+      sidePlaqueGroup.add(sb);
+    }
   }
 
   // Merge EVERY static mesh across theater + colonnade by material (~9 draw calls total!)
