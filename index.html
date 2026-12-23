@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <title>Merry Christmas</title>
     <meta
       name="description"
       content="左右晃动滑块抖落冬雪，继续搓动逐层点亮 3D 立体圣诞树与八音盒双熊。"
     />
-    <script type="module" crossorigin src="./assets/index-Dn0lcHAu.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/three-vendor-B-uwczu2.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BjUX0fGL.css">
+    <script type="module" crossorigin src="./assets/index-DgRa8fkZ.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-vendor-B45CfzzC.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-BROYXvuU.css">
   </head>
   <body>
     <main
@@ -36,8 +36,6 @@
         class="loading-overlay"
         id="loadingOverlay"
         data-state="loading"
-        role="status"
-        aria-live="polite"
         aria-label="正在打包圣诞礼物"
       >
         <!-- Full-viewport burgundy velvet gift-box lid surface -->
@@ -283,8 +281,8 @@
 
         <!-- Bottom-center wrapping status that smoothly morphs into "领取圣诞礼物" -->
         <div class="gift-footer-slot">
-          <div class="loading-progress-pill" id="loadingProgressPill" aria-live="off">
-            <span class="loading-progress-text">正在打包圣诞礼物…</span>
+          <div class="loading-progress-pill" id="loadingProgressPill" role="status" aria-live="polite">
+            <span class="loading-progress-text" id="loadingProgressText">正在打包圣诞礼物…</span>
             <span class="loading-percent" id="loadingPercent">0%</span>
           </div>
 
