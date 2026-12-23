@@ -31,6 +31,7 @@ export interface NebulaGestureFieldInput {
 
 export interface NebulaParticleAttributesData {
   readonly count: number;
+  readonly aCore: Float32Array;
   readonly aTree: Float32Array;
   readonly aShapeA: Float32Array;
   readonly aHeart: Float32Array;
@@ -68,6 +69,7 @@ export function buildNebulaParticleAttributes(
   const rng = createDeterministicRng(20261225);
   const rand = (lo: number, hi: number): number => lo + rng() * (hi - lo);
 
+  const aCore = new Float32Array(n * 3);
   const aTree = new Float32Array(n * 3);
   const aShapeA = new Float32Array(n * 3);
   const aHeart = new Float32Array(n * 3);
@@ -251,6 +253,74 @@ export function buildNebulaParticleAttributes(
     aTree[p + 1] = y;
     aTree[p + 2] = z;
 
+    // Sculpted 3D Celestial Star-Core (星核) formation centered at NEBULA_SINGULARITY_CENTER:
+    // Crisp luminous golden star-core sphere + two razor-sharp tilted Saturn/astrolabe stardust rings + sparse cosmic dust
+    const coreRoll = rng();
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    if (coreRoll < 0.40) {
+      // 40% sculpted luminous star-core sphere (crisp glowing shell + warm core depth)
+      const u = rng();
+      const v = rng();
+      const th = u * Math.PI * 2;
+      const cosPh = 2 * v - 1;
+      const sinPh = Math.sqrt(Math.max(0, 1 - cosPh * cosPh));
+      const shellBias = rng() < 0.82 ? rand(0.84, 1.02) : rand(0.42, 0.84);
+      const rCore = 0.88 * shellBias;
+      cx = rCore * sinPh * Math.cos(th);
+      cy = rCore * cosPh;
+      cz = rCore * sinPh * Math.sin(th);
+    } else if (coreRoll < 0.78) {
+      // 38% razor-sharp tilted primary Saturn stardust ring with crisp Cassini division
+      const isOuterBand = rng() < 0.54;
+      const ringR = isOuterBand ? rand(2.14, 2.72) : rand(1.36, 1.88);
+      const ringAng = rng() * Math.PI * 2;
+      const rx = Math.cos(ringAng) * ringR;
+      const ry = (rng() - 0.5) * 0.055;
+      const rz = Math.sin(ringAng) * ringR;
+      // Tilt around X by 0.46 rad and Z by -0.26 rad for iconic astronomical perspective
+      const cX = Math.cos(0.46);
+      const sX = Math.sin(0.46);
+      const y1 = ry * cX - rz * sX;
+      const z1 = ry * sX + rz * cX;
+      const cZ = Math.cos(-0.26);
+      const sZ = Math.sin(-0.26);
+      cx = rx * cZ - y1 * sZ;
+      cy = rx * sZ + y1 * cZ;
+      cz = z1;
+    } else if (coreRoll < 0.94) {
+      // 16% crisp slender secondary orthogonal astrolabe stardust ring
+      const ringR = rand(1.66, 1.92);
+      const ringAng = rng() * Math.PI * 2;
+      const rx = Math.cos(ringAng) * ringR;
+      const ry = (rng() - 0.5) * 0.045;
+      const rz = Math.sin(ringAng) * ringR;
+      const cX = Math.cos(-0.88);
+      const sX = Math.sin(-0.88);
+      const y1 = ry * cX - rz * sX;
+      const z1 = ry * sX + rz * cX;
+      const cZ = Math.cos(0.56);
+      const sZ = Math.sin(0.56);
+      cx = rx * cZ - y1 * sZ;
+      cy = rx * sZ + y1 * cZ;
+      cz = z1;
+    } else {
+      // 6% delicate sparse outer starlight corona dust
+      const u = rng();
+      const v = rng();
+      const th = u * Math.PI * 2;
+      const cosPh = 2 * v - 1;
+      const sinPh = Math.sqrt(Math.max(0, 1 - cosPh * cosPh));
+      const rHalo = rand(1.35, 3.15);
+      cx = rHalo * sinPh * Math.cos(th);
+      cy = rHalo * cosPh * 0.78;
+      cz = rHalo * sinPh * Math.sin(th);
+    }
+    aCore[p] = cx;
+    aCore[p + 1] = NEBULA_SINGULARITY_CENTER.y + cy;
+    aCore[p + 2] = cz;
+
     // Three-arm spiral galaxy spread formation centered at NEBULA_SINGULARITY_CENTER
     const arm = Math.floor(rng() * 3);
     const tt = Math.pow(rng(), 0.62);
@@ -323,6 +393,7 @@ export function buildNebulaParticleAttributes(
 
   return {
     count: n,
+    aCore,
     aTree,
     aShapeA,
     aHeart,
@@ -364,11 +435,11 @@ function createStarFlareTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d');
   if (g) {
     const cx = S / 2;
-    const grd = g.createRadialGradient(cx, cx, 0, cx, cx, cx);
-    grd.addColorStop(0, 'rgba(255,255,255,1)');
-    grd.addColorStop(0.12, 'rgba(255,246,220,0.9)');
-    grd.addColorStop(0.32, 'rgba(255,214,150,0.3)');
-    grd.addColorStop(0.6, 'rgba(255,190,120,0.08)');
+    const grd = g.createRadialGradient(cx, cx, 0, cx, cx, cx * 0.86);
+    grd.addColorStop(0, 'rgba(255,255,255,0.92)');
+    grd.addColorStop(0.14, 'rgba(255,244,214,0.58)');
+    grd.addColorStop(0.36, 'rgba(255,212,148,0.16)');
+    grd.addColorStop(0.68, 'rgba(255,190,120,0.03)');
     grd.addColorStop(1, 'rgba(255,180,110,0)');
     g.fillStyle = grd;
     g.fillRect(0, 0, S, S);
@@ -376,16 +447,16 @@ function createStarFlareTexture(): THREE.CanvasTexture {
     g.translate(cx, cx);
     for (let i = 0; i < 4; i++) {
       g.rotate(Math.PI / 2);
-      const lg = g.createLinearGradient(0, 0, cx, 0);
-      lg.addColorStop(0, 'rgba(255,250,235,0.82)');
-      lg.addColorStop(0.42, 'rgba(255,230,190,0.14)');
+      const lg = g.createLinearGradient(0, 0, cx * 0.84, 0);
+      lg.addColorStop(0, 'rgba(255,250,235,0.52)');
+      lg.addColorStop(0.38, 'rgba(255,230,190,0.09)');
       lg.addColorStop(1, 'rgba(255,220,170,0)');
       g.fillStyle = lg;
       g.beginPath();
-      g.moveTo(0, -S * 0.026);
-      g.lineTo(cx, -S * 0.01);
-      g.lineTo(cx, S * 0.01);
-      g.lineTo(0, S * 0.026);
+      g.moveTo(0, -S * 0.018);
+      g.lineTo(cx * 0.84, -S * 0.004);
+      g.lineTo(cx * 0.84, S * 0.004);
+      g.lineTo(0, S * 0.018);
       g.closePath();
       g.fill();
     }
@@ -396,6 +467,7 @@ function createStarFlareTexture(): THREE.CanvasTexture {
 }
 
 const NEBULA_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aCore;
   attribute vec3 aTree;
   attribute vec3 aShapeA;
   attribute vec3 aHeart;
@@ -442,15 +514,11 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
   }
 
   vec3 evalSingularityCorePos(float seed, float t) {
-    float isRing = step(0.88, seed);
-    float ringR = 0.55 + fract(seed * 17.3) * 1.35;
-    float ringY = (fract(seed * 31.7) - 0.5) * 0.24;
-    float ang = t * (0.72 + seed * 0.65) + seed * 6.2831;
-    vec3 ringPt = rotateYVec(vec3(ringR, ringY, 0.0), ang);
-    // Subtle pulsing dense inner star core
-    float cr = 0.06 + fract(seed * 43.1) * 0.22;
-    vec3 corePt = rotateYVec(vec3(cr, (fract(seed * 23.7) - 0.5) * 0.26, 0.0), -ang * 1.4);
-    return uSingularity + mix(corePt, ringPt, isRing);
+    // Keep tilted accretion rings razor-sharp (uniform coherent precession — no seed-shearing!)
+    // while giving only subtle radial breathing to the 3D star-core & rings.
+    vec3 rel = aCore - uSingularity;
+    float breathe = 1.0 + 0.022 * sin(t * 1.8 + length(rel) * 1.6);
+    return uSingularity + rotateYVec(rel * breathe, t * 0.14);
   }
 
   vec3 evalShapePos(float shapeId) {
@@ -463,9 +531,19 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
 
   vec3 evalShapeColor(float shapeId) {
     if (shapeId < 0.5) {
-      vec3 hotGold = vec3(1.0, 0.85, 0.50);
-      vec3 starCyan = vec3(0.55, 0.88, 1.0);
-      return mix(hotGold, starCyan, smoothstep(0.60, 0.96, aSeed)) * 0.62;
+      float coreDist = length(aCore - uSingularity);
+      // Warm champagne-gold star core shell transitioning into ice-cyan & pearl orbital rings
+      vec3 innerGold = vec3(1.0, 0.80, 0.44);
+      vec3 innerPearl = vec3(1.0, 0.93, 0.78);
+      vec3 ringCyan = vec3(0.48, 0.84, 1.0);
+      vec3 ringViolet = vec3(0.74, 0.68, 1.0);
+      vec3 sphereCol = mix(innerGold, innerPearl, fract(aSeed * 7.7));
+      vec3 ringCol = mix(ringCyan, ringViolet, smoothstep(0.62, 0.95, aSeed));
+      float isRingZone = smoothstep(1.05, 1.48, coreDist);
+      vec3 cCol = mix(sphereCol, ringCol, isRingZone);
+      // Keep core density balanced so overlapping additive points look crisp & sparkling, never overexposed
+      float coreGain = mix(0.26, 0.46, isRingZone) + 0.14 * fract(aSeed * 5.3);
+      return cCol * coreGain;
     }
     if (shapeId < 1.5) {
       return aColor;
@@ -605,14 +683,14 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
 
       // Gentle ambient breathing motion once settled
       float settleWeight = smoothstep(0.65, 1.0, uBloom);
-      float amp = (0.012 + 0.075 * galaxyWeight) * settleWeight * (1.0 - coreWeight * 0.7);
+      float amp = (0.012 + 0.075 * galaxyWeight + 0.018 * coreWeight) * settleWeight;
       p.x += sin(uTime * 0.52 + aSeed * 41.0) * amp;
       p.y += cos(uTime * 0.44 + aSeed * 23.0) * amp * 1.15;
       p.z += sin(uTime * 0.58 + aSeed * 13.0) * amp;
 
       // Interactive mouse / touch ripple (push particles lightly outward and brighten)
       float pd = distance(p, uPointer);
-      float pull = uPointerOn * (1.0 - smoothstep(0.0, 2.4, pd)) * settleWeight * (1.0 - coreWeight * 0.75);
+      float pull = uPointerOn * (1.0 - smoothstep(0.0, 2.4, pd)) * settleWeight;
       p += normalize(p - uPointer + vec3(0.0001)) * pull * 0.68;
 
       // Camera hand-gesture force field (repel / attract / vortex curl / shockwave pulse)
@@ -622,7 +700,7 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
         float fall = 1.0 - smoothstep(0.0, reach, hd);
         float dirSign = uHandMode > 1.5 ? -1.0 : 1.0;
         float shellK = dirSign < 0.0 ? smoothstep(0.28, 1.5, hd) : 1.0;
-        p += normalize(p - uHandPos + vec3(0.0001)) * fall * shellK * uHandOn * uHandPow * dirSign * 1.85 * (1.0 - coreWeight * 0.75);
+        p += normalize(p - uHandPos + vec3(0.0001)) * fall * shellK * uHandOn * uHandPow * dirSign * 1.85;
         vField = fall * uHandOn * uHandPow;
 
         float ang = fall * uCurl * uHandOn * (0.55 + aSeed * 0.9) * uHandPow;
@@ -648,10 +726,10 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       float interactionGlow = clamp(vField + pull * 0.85, 0.0, 1.0);
       vColor = mix(vColor, vColor * 1.28 + vec3(0.12, 0.09, 0.03), interactionGlow);
 
-      float isCoreRing = step(0.88, aSeed);
-      float coreAlphaAtten = mix(1.0, mix(0.20, 0.90, isCoreRing), coreWeight);
+      float coreRadial = length(aCore - uSingularity);
+      float coreAlphaAtten = mix(1.0, mix(0.62, 0.94, smoothstep(0.95, 1.55, coreRadial)), coreWeight);
       modeAlpha = smoothstep(0.0, 0.08, uBloom) * coreAlphaAtten * (1.0 + 0.65 * interactionGlow);
-      sizeBoost = (1.0 + birthFlash * 0.45) * mix(1.0, 0.72, coreWeight) * mix(1.0, 0.78, galaxyWeight);
+      sizeBoost = (1.0 + birthFlash * 0.45) * mix(1.0, 0.88, coreWeight) * mix(1.0, 0.78, galaxyWeight);
     }
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -750,6 +828,7 @@ export class NebulaChristmasTree3D {
 
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(data.aTree.slice(), 3));
+    this.geometry.setAttribute('aCore', new THREE.BufferAttribute(data.aCore, 3));
     this.geometry.setAttribute('aTree', new THREE.BufferAttribute(data.aTree, 3));
     this.geometry.setAttribute('aShapeA', new THREE.BufferAttribute(data.aShapeA, 3));
     this.geometry.setAttribute('aHeart', new THREE.BufferAttribute(data.aHeart, 3));
@@ -799,11 +878,13 @@ export class NebulaChristmasTree3D {
     this.points.renderOrder = 2;
     this.group.add(this.points);
 
-    // Procedural additive textures
+    // Procedural additive textures (smooth cubic falloff so glow never shows a hard circular boundary)
     this.glowTex = createRadialGlowTexture(128, [
-      [0, 'rgba(255,255,255,1)'],
-      [0.32, 'rgba(255,240,210,0.52)'],
-      [1, 'rgba(255,220,180,0)'],
+      [0, 'rgba(255,255,255,0.95)'],
+      [0.24, 'rgba(255,238,200,0.42)'],
+      [0.54, 'rgba(255,212,150,0.10)'],
+      [0.84, 'rgba(255,200,140,0.0)'],
+      [1, 'rgba(255,200,140,0.0)'],
     ]);
     this.flareTex = createStarFlareTexture();
 
@@ -1198,44 +1279,63 @@ export class NebulaChristmasTree3D {
       this.points.rotation.y = 0;
     }
 
-    // 1. Central singularity core orb & tilted accretion rings:
-    //    - Builds during stage-2 convergence (0.46 -> 1.0), flashes out during initial bloom,
-    //    - And gracefully re-ignites whenever user clenches fist to enter 'core' (星核) shape!
-    const bloomCoreEnv = Math.max(
-      Math.max(0, 1 - THREE.MathUtils.smoothstep(bloomProgress, 0.02, 0.34)),
-      coreFactor * nebulaFade * THREE.MathUtils.smoothstep(bloomProgress, 0.45, 1.0),
-    );
-    const coreBuild = inNebula
-      ? bloomCoreEnv
+    // 1. Central singularity orb & dual tilted rings:
+    //    - Visible during pre-bloom gathering / singularity_ready and initial supernova burst.
+    //    - In settled 'core' nebula shape, keep ONLY a whisper-soft inner golden heart aura
+    //      (zero blinding cross-flare or solid wireframe rings!) so the 26,000-particle
+    //      celestial star-core & twin accretion rings shine with the exact same refined
+    //      particle aesthetic as the tree, galaxy, heart, and snowflake.
+    const preBloomSingularity = inNebula
+      ? Math.max(0, 1 - THREE.MathUtils.smoothstep(bloomProgress, 0.02, 0.34))
       : THREE.MathUtils.smoothstep(gatherProgress, 0.46, 1.0);
-    const showSingularity = coreBuild > 0.005;
+    const settledCoreAura = inNebula
+      ? coreFactor * nebulaFade * THREE.MathUtils.smoothstep(bloomProgress, 0.45, 1.0)
+      : 0;
+    const showSingularity = preBloomSingularity > 0.005 || settledCoreAura > 0.005;
     this.singularityGroup.visible = showSingularity;
     if (showSingularity) {
-      const pulse = 1 + 0.12 * Math.sin(elapsedTime * 3.4) + 0.05 * Math.sin(elapsedTime * 7.1);
+      const pulse = 1 + 0.08 * Math.sin(elapsedTime * 3.0) + 0.04 * Math.sin(elapsedTime * 6.3);
       const isInitialBurst = inNebula && bloomProgress < 0.35 && coreFactor < 0.5;
       const supernovaFlash = isInitialBurst
-        ? 1 + Math.sin(Math.min(1, bloomProgress / 0.25) * Math.PI) * 1.65
+        ? 1 + Math.sin(Math.min(1, bloomProgress / 0.25) * Math.PI) * 1.45
         : 1;
-      const coreScale = (0.45 + coreBuild * 1.15) * pulse * supernovaFlash;
-      this.singularityCoreSprite.scale.set(2.1 * coreScale, 2.1 * coreScale, 1);
-      this.singularityCoreSprite.material.opacity = Math.min(0.95, coreBuild * 0.88);
+      const preScale = (0.45 + preBloomSingularity * 0.95) * pulse * supernovaFlash;
 
-      this.singularityFlareSprite.scale.set(2.9 * coreScale, 2.9 * coreScale, 1);
-      this.singularityFlareSprite.material.opacity = Math.min(0.95, coreBuild * 0.85);
-      this.singularityFlareSprite.material.rotation = elapsedTime * 0.28;
+      // Soft inner glow sprite: subtle warm ambient core in nebula 'core' mode, brighter during pre-bloom singularity
+      const coreSpriteOpacity = Math.max(
+        Math.min(0.62, preBloomSingularity * 0.58),
+        settledCoreAura * 0.16,
+      );
+      const coreSpriteScale = preBloomSingularity >= settledCoreAura ? 1.85 * preScale : 1.72 * pulse;
+      this.singularityCoreSprite.visible = coreSpriteOpacity > 0.004;
+      this.singularityCoreSprite.scale.set(coreSpriteScale, coreSpriteScale, 1);
+      this.singularityCoreSprite.material.opacity = coreSpriteOpacity;
 
-      const ringScale = 0.38 + coreBuild * 0.82 * (isInitialBurst ? 1 + bloomProgress * 2.4 : 1);
-      this.singularityRingMesh.scale.setScalar(ringScale);
-      this.singularityRingMesh.rotation.z = elapsedTime * (0.9 + coreBuild * 1.2);
-      this.singularityRingMesh.rotation.y = 0.25 + Math.sin(elapsedTime * 0.7) * 0.25;
-      this.singularityRingMat.opacity =
-        coreBuild * 0.62 * (isInitialBurst ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
+      // Cross-flare & wireframe torus rings appear ONLY during pre-bloom singularity / burst, NEVER over 'core' particle sculpture
+      const preOnly = preBloomSingularity;
+      this.singularityFlareSprite.visible = preOnly > 0.005;
+      if (preOnly > 0.005) {
+        this.singularityFlareSprite.scale.set(2.35 * preScale, 2.35 * preScale, 1);
+        this.singularityFlareSprite.material.opacity = Math.min(0.56, preOnly * 0.52);
+        this.singularityFlareSprite.material.rotation = elapsedTime * 0.28;
+      }
 
-      this.singularityRingOuterMesh.scale.setScalar(ringScale * 1.06);
-      this.singularityRingOuterMesh.rotation.z = -elapsedTime * (0.65 + coreBuild * 0.9);
-      this.singularityRingOuterMesh.rotation.x = -0.92 + Math.cos(elapsedTime * 0.6) * 0.2;
-      this.singularityRingOuterMat.opacity =
-        coreBuild * 0.44 * (isInitialBurst ? Math.max(0, 1 - bloomProgress * 3.2) : 1);
+      const ringVis = preOnly > 0.005 && (!isInitialBurst || bloomProgress < 0.31);
+      this.singularityRingMesh.visible = ringVis;
+      this.singularityRingOuterMesh.visible = ringVis;
+      if (ringVis) {
+        const ringScale = 0.38 + preOnly * 0.82 * (isInitialBurst ? 1 + bloomProgress * 2.4 : 1);
+        const burstFade = isInitialBurst ? Math.max(0, 1 - bloomProgress * 3.2) : 1;
+        this.singularityRingMesh.scale.setScalar(ringScale);
+        this.singularityRingMesh.rotation.z = elapsedTime * (0.9 + preOnly * 1.2);
+        this.singularityRingMesh.rotation.y = 0.25 + Math.sin(elapsedTime * 0.7) * 0.25;
+        this.singularityRingMat.opacity = preOnly * 0.48 * burstFade;
+
+        this.singularityRingOuterMesh.scale.setScalar(ringScale * 1.06);
+        this.singularityRingOuterMesh.rotation.z = -elapsedTime * (0.65 + preOnly * 0.9);
+        this.singularityRingOuterMesh.rotation.x = -0.92 + Math.cos(elapsedTime * 0.6) * 0.2;
+        this.singularityRingOuterMat.opacity = preOnly * 0.34 * burstFade;
+      }
     }
 
     // 2. Particle tree crowning soft flare & ambient emerald core sprites (visible only in 'tree' shape)
