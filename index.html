@@ -13,9 +13,9 @@
     />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.js" />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.wasm" />
-    <script type="module" crossorigin src="./assets/index-DQSPsR8U.js"></script>
+    <script type="module" crossorigin src="./assets/index-DrtwnZfY.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-vendor-CzDElNqH.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BP3xfsmX.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-BxrvQn-A.css">
   </head>
   <body>
     <main
@@ -427,8 +427,52 @@
           >×</button>
         </div>
         <div class="gesture-cam-badge" id="gestureBadge">等待手势…</div>
-        <div class="gesture-cam-guide" aria-hidden="true">张手散开 · 握拳成树 · 捏合/比耶星波</div>
+        <div class="gesture-cam-guide" aria-hidden="true">握拳星核 · 张开圣诞树 · 比耶银河</div>
       </aside>
+
+      <!-- Bottom Nebula Gesture & Shape Legend Bar (visible in 26,000-particle nebula mode; clickable & gesture-synced) -->
+      <nav
+        class="nebula-gesture-legend"
+        id="nebulaGestureLegend"
+        aria-label="星云手势与粒子形态切换"
+        aria-hidden="true"
+      >
+        <button class="legend-chip" type="button" data-shape="core" data-active="false" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">✊</span>
+          <span class="legend-text">
+            <span class="legend-gesture">握拳</span>
+            <span class="legend-shape">星核</span>
+          </span>
+        </button>
+        <button class="legend-chip" type="button" data-shape="tree" data-active="true" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">🖐</span>
+          <span class="legend-text">
+            <span class="legend-gesture">五指张开</span>
+            <span class="legend-shape">圣诞树</span>
+          </span>
+        </button>
+        <button class="legend-chip" type="button" data-shape="galaxy" data-active="false" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">✌️</span>
+          <span class="legend-text">
+            <span class="legend-gesture">比耶</span>
+            <span class="legend-shape">旋涡银河</span>
+          </span>
+        </button>
+        <button class="legend-chip" type="button" data-shape="heart" data-active="false" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">👌</span>
+          <span class="legend-text">
+            <span class="legend-gesture">捏合/OK</span>
+            <span class="legend-shape">立体爱心</span>
+          </span>
+        </button>
+        <button class="legend-chip" type="button" data-shape="flake" data-active="false" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">☝️</span>
+          <span class="legend-text">
+            <span class="legend-gesture">单指</span>
+            <span class="legend-shape">冰晶雪花</span>
+          </span>
+        </button>
+      </nav>
 
       <!-- Transient status toast for camera gesture cues & permission errors -->
       <div class="gesture-toast" id="gestureToast" role="status" aria-live="polite" aria-hidden="true"></div>
