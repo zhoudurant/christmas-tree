@@ -100,24 +100,11 @@ async function bootstrap(): Promise<void> {
   appShell.dataset.hdUpgraded = loadingPlan.initialModelTier === 'desktop' ? 'true' : 'false';
   appShell.dataset.entered = 'false';
 
-  const {
-    angleDeg,
-    focusPreset,
-    skipEntryOverlay,
-    treeMode,
-    foliageVariant,
-    baroqueVariant,
-    archBearMode,
-    archBearFurMode,
-  } = parsedParams;
+  const { angleDeg, focusPreset, skipEntryOverlay, treeMode, foliageVariant, baroqueVariant, archBearMode } =
+    parsedParams;
   const proceduralOptions =
     treeMode === 'procedural'
-      ? {
-          foliageMode: foliageVariant,
-          baroqueMode: baroqueVariant,
-          archBearMode,
-          archBearFurMode,
-        }
+      ? { foliageMode: foliageVariant, baroqueMode: baroqueVariant }
       : undefined;
   appShell.dataset.treeMode = treeMode;
   appShell.dataset.archBearMode = archBearMode;
@@ -715,9 +702,10 @@ async function bootstrap(): Promise<void> {
 
   const buildTierAssets = (tier: 'desktop' | 'mobile') => {
     const prefix = tier === 'mobile' ? 'mobile/' : '';
+    const archBearFile = archBearMode === 'blender' ? 'arch-bear-blender.glb' : 'arch-bear.glb';
     return {
       treeUrl: withModelHash(`${prefix}happy-christmas.glb`),
-      archBearUrl: withModelHash(`${prefix}arch-bear.glb`),
+      archBearUrl: withModelHash(`${prefix}${archBearFile}`),
       giantBearUrl: withModelHash(`${prefix}giant-bear.glb`),
       textSignUrl: withModelHash('happy-christmas-text.glb'),
       isMobile: tier === 'mobile',

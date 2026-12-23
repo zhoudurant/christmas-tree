@@ -218,7 +218,12 @@ export interface GlbTreeAssembly {
     readonly snowSampleCount: number;
     readonly proceduralBuildMs?: number;
   };
-  updateAnimatedProps?(elapsedSec: number, litProgress: number, nightProgress: number): void;
+  updateAnimatedProps?(
+    elapsedSec: number,
+    litProgress: number,
+    nightProgress: number,
+    dtSec?: number,
+  ): void;
   dispose(): void;
 }
 

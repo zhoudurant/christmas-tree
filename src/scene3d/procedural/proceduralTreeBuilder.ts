@@ -25,18 +25,11 @@ import {
   type FoliagePrototypeMode,
   type TreeConeMetrics,
 } from './foliagePrototypes';
-import {
-  buildProceduralArchBear,
-  type ArchBearFurMode,
-  type ProceduralArchBearResult,
-} from './proceduralArchBear';
 import { buildProceduralTreeOrnaments } from './treeOrnaments';
 
 export interface ProceduralTreeOptions {
   readonly foliageMode: FoliagePrototypeMode;
   readonly baroqueMode: BaroquePrototypeMode;
-  readonly archBearMode?: 'glb' | 'procedural';
-  readonly archBearFurMode?: ArchBearFurMode;
 }
 
 function upgradeBearToPhysicalMaterial(
@@ -152,16 +145,9 @@ export async function loadProceduralChristmasTreeAssembly(
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader.setKTX2Loader(ktx2Loader);
 
-  const useProceduralArchBear = options.archBearMode === 'procedural';
   const hasTextSignUrl = Boolean(assets.textSignUrl);
-  const progressParts = [useProceduralArchBear ? 1 : 0, 0, hasTextSignUrl ? 0 : 1];
-  const weights = useProceduralArchBear
-    ? hasTextSignUrl
-      ? ([0, 0.90, 0.10] as const)
-      : ([0, 1.0, 0] as const)
-    : hasTextSignUrl
-      ? ([0.20, 0.72, 0.08] as const)
-      : ([0.22, 0.78, 0] as const);
+  const progressParts = [0, 0, hasTextSignUrl ? 0 : 1];
+  const weights = hasTextSignUrl ? ([0.20, 0.72, 0.08] as const) : ([0.22, 0.78, 0] as const);
   const fallbackBytes = assets.isMobile
     ? ([400_000, 1_375_000, 155_000] as const)
     : ([1_022_000, 4_305_000, 155_000] as const);
@@ -198,37 +184,29 @@ export async function loadProceduralChristmasTreeAssembly(
       );
     });
 
-  let archGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>> | null = null;
+  let archGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>>;
   let giantGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>>;
   let textGltf: Awaited<ReturnType<GLTFLoader['loadAsync']>> | null = null;
   try {
-    const tasks: Array<Promise<Awaited<ReturnType<GLTFLoader['loadAsync']>>>> = [];
-    if (!useProceduralArchBear) {
-      tasks.push(loadAsset(assets.archBearUrl, 0));
-    }
-    const giantIdx = tasks.length;
-    tasks.push(loadAsset(assets.giantBearUrl, 1));
-    const textIdx = assets.textSignUrl ? tasks.length : -1;
+    const tasks: Array<Promise<Awaited<ReturnType<GLTFLoader['loadAsync']>>>> = [
+      loadAsset(assets.archBearUrl, 0),
+      loadAsset(assets.giantBearUrl, 1),
+    ];
     if (assets.textSignUrl) {
       tasks.push(loadAsset(assets.textSignUrl, 2));
     }
     const settled = await Promise.allSettled(tasks);
-    const requiredCount = giantIdx + 1;
-    const bearFailure = settled
-      .slice(0, requiredCount)
-      .find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    const bearFailure = settled.slice(0, 2).find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (bearFailure) {
       for (const item of settled) {
         if (item.status === 'fulfilled') disposeObject3D(item.value.scene);
       }
       throw bearFailure.reason;
     }
-    if (!useProceduralArchBear) {
-      archGltf = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
-    }
-    giantGltf = (settled[giantIdx] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
-    if (textIdx >= 0 && settled[textIdx]?.status === 'fulfilled') {
-      textGltf = (settled[textIdx] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
+    archGltf = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
+    giantGltf = (settled[1] as PromiseFulfilledResult<Awaited<ReturnType<GLTFLoader['loadAsync']>>>).value;
+    if (settled[2]?.status === 'fulfilled') {
+      textGltf = settled[2].value;
     }
   } finally {
     ktx2Loader.dispose();
@@ -560,6 +538,11 @@ export async function loadProceduralChristmasTreeAssembly(
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = castShadow;
       obj.receiveShadow = true;
+      const isSkinned = (obj as THREE.SkinnedMesh).isSkinnedMesh === true;
+      if (isSkinned) {
+        // Prevent frustum culling artifacts while the Blender skeletal idle animation tilts & waves
+        obj.frustumCulled = false;
+      }
       const geo = obj.geometry as THREE.BufferGeometry;
       externalTriangles += Math.round((geo.index?.count ?? geo.attributes.position?.count ?? 0) / 3);
       const isArrayMat = Array.isArray(obj.material);
@@ -574,32 +557,38 @@ export async function loadProceduralChristmasTreeAssembly(
           sheenRoughness: 0.65,
           sheenColor: new THREE.Color('#ffe8cf'),
           clearcoat: 0.0,
+          roughness: isSkinned ? Math.max(m.roughness, 0.82) : m.roughness,
+          metalness: isSkinned ? Math.min(m.metalness, 0.04) : m.metalness,
           envMapIntensity: 0.92,
         });
-        patchGlbMaterialWithHolidayEffects(phys, uniforms, {
-          enableSnow,
-          enableTextureLights: false,
-          enableSway: false,
-          snowStrength: enableSnow ? 0.92 : 0,
-          cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
-          materialRole: 'plush-bear',
-        });
+        // Preserve native Three.js USE_SKINNING vertex deformation for rigged Blender bears (no snow/sway patch needed!)
+        if (!isSkinned || enableSnow) {
+          patchGlbMaterialWithHolidayEffects(phys, uniforms, {
+            enableSnow,
+            enableTextureLights: false,
+            enableSway: false,
+            snowStrength: enableSnow ? 0.92 : 0,
+            cacheKey: `glb-plush-bear-${enableSnow ? 'snow' : 'clean'}-v3`,
+            materialRole: 'plush-bear',
+          });
+        }
         return phys;
       });
       obj.material = isArrayMat ? nextMats : nextMats[0]!;
     });
   };
 
-  let proceduralArchBear: ProceduralArchBearResult | null = null;
-  if (useProceduralArchBear) {
-    proceduralArchBear = buildProceduralArchBear(options.archBearFurMode ?? 'f2', 0.84);
-    proceduralArchBear.group.position.copy(archStagePos);
-    root.add(proceduralArchBear.group);
-    externalTriangles += proceduralArchBear.triangleCount;
-  } else if (archGltf) {
-    mountBear(archGltf.scene, 0.84, archStagePos, 0, false, false);
-  }
+  mountBear(archGltf.scene, 0.84, archStagePos, 0, false, false);
   mountBear(giantGltf.scene, 2.34, giantBearWorldPos, -0.18, true, true);
+
+  let archBearMixer: THREE.AnimationMixer | null = null;
+  if (archGltf.animations && archGltf.animations.length > 0) {
+    archBearMixer = new THREE.AnimationMixer(archGltf.scene);
+    const clip = archGltf.animations[0]!;
+    const action = archBearMixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.play();
+  }
 
   // =========================================================================
   // 5. STAR HALO & 4 WARM HOLIDAY POINT LIGHTS
@@ -719,14 +708,20 @@ export async function loadProceduralChristmasTreeAssembly(
       snowSampleCount,
       proceduralBuildMs,
     },
-    updateAnimatedProps(elapsedSec: number, litProgress: number, nightProgress: number) {
-      proceduralArchBear?.update(elapsedSec, litProgress, nightProgress);
+    updateAnimatedProps(_elapsedSec: number, litProgress: number, _nightProgress: number, dtSec = 0) {
+      if (archBearMixer && dtSec > 0) {
+        // Gentle calm breathing when snowy; livelier cheerful wave when the Christmas tree illuminates!
+        archBearMixer.update(dtSec * (0.85 + litProgress * 0.38));
+      }
     },
     dispose() {
+      if (archBearMixer) {
+        archBearMixer.stopAllAction();
+        archBearMixer.uncacheRoot(archGltf.scene);
+      }
       foliage.dispose();
       ornaments.dispose();
       pavilion.dispose();
-      proceduralArchBear?.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();

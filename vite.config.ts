@@ -9,9 +9,11 @@ function computeModelAssetHashes(): Record<string, string> {
     'happy-christmas.glb',
     'happy-christmas-text.glb',
     'arch-bear.glb',
+    'arch-bear-blender.glb',
     'giant-bear.glb',
     'mobile/happy-christmas.glb',
     'mobile/arch-bear.glb',
+    'mobile/arch-bear-blender.glb',
     'mobile/giant-bear.glb',
   ];
   const hashes: Record<string, string> = {};

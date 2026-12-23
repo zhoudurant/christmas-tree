@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createGlbEffectUniforms, createHolidayDepthMaterial } from '../src/scene3d/glbShaders';
-import { buildProceduralArchBear } from '../src/scene3d/procedural/proceduralArchBear';
 import { buildProceduralTreeOrnaments } from '../src/scene3d/procedural/treeOrnaments';
 
 describe('Procedural Christmas tree 3D geometric collision guardrails', () => {
@@ -110,65 +109,5 @@ describe('Procedural Christmas tree 3D geometric collision guardrails', () => {
 
     ornaments.dispose();
     depthMat.dispose();
-  });
-
-  it('builds procedural arch bear (F1 & F2) within exact stage height, foot grounding, and arch clearance', () => {
-    // Provide minimal canvas 2D mock in pure Node Vitest runtime so texture generators run deterministically
-    const origDoc = globalThis.document;
-    const fakeCtx = {
-      fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 1,
-      lineCap: 'round',
-      save() {},
-      restore() {},
-      translate() {},
-      rotate() {},
-      fillRect() {},
-      beginPath() {},
-      moveTo() {},
-      lineTo() {},
-      arc() {},
-      stroke() {},
-      fill() {},
-      createRadialGradient() {
-        return { addColorStop() {} };
-      },
-      createImageData(w: number, h: number) {
-        return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h };
-      },
-      getImageData(_x: number, _y: number, w: number, h: number) {
-        return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h };
-      },
-      putImageData() {},
-    };
-    if (typeof globalThis.document === 'undefined') {
-      (globalThis as unknown as { document: unknown }).document = {
-        createElement: () => ({ width: 256, height: 256, getContext: () => fakeCtx }),
-      };
-    }
-
-    try {
-      for (const mode of ['f1', 'f2'] as const) {
-        const bear = buildProceduralArchBear(mode, 0.84);
-        // 1. Exact target height & grounded standing foot (min.y === 0)
-        expect(bear.boundingSize.y).toBeCloseTo(0.84, 2);
-        expect(Math.abs(bear.localBounds.min.y)).toBeLessThan(0.015);
-        // 2. Width & depth stay comfortably inside the front arch clearance (curtains ±0.66, canes ±0.45 @ z=+0.30)
-        expect(bear.boundingSize.x).toBeLessThan(0.92);
-        expect(bear.boundingSize.z).toBeLessThan(0.55);
-        // 3. Articulated animation tick runs cleanly across day, blink window, and full lit state
-        expect(() => {
-          bear.update(0.0, 0.0, 0.0);
-          bear.update(4.0, 0.5, 0.5);
-          bear.update(8.2, 1.0, 1.0);
-        }).not.toThrow();
-        bear.dispose();
-      }
-    } finally {
-      if (typeof origDoc === 'undefined') {
-        delete (globalThis as unknown as { document?: unknown }).document;
-      }
-    }
   });
 });

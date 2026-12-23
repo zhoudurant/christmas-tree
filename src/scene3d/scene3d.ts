@@ -378,8 +378,6 @@ export class ChristmasTree3DStage {
     proceduralOpts?: {
       readonly foliageMode: 'a1' | 'a2' | 'a3';
       readonly baroqueMode: 'hybrid' | 'b1' | 'b2';
-      readonly archBearMode?: 'glb' | 'procedural';
-      readonly archBearFurMode?: 'f1' | 'f2';
     },
   ): Promise<void> {
     const gen = ++this.loadGeneration;
@@ -745,7 +743,7 @@ export class ChristmasTree3DStage {
     };
   }
 
-  private syncAssemblyVisualState(a: GlbTreeAssembly, state: TreeSimulationState): void {
+  private syncAssemblyVisualState(a: GlbTreeAssembly, state: TreeSimulationState, dt = 0): void {
     const t = state.elapsedTime;
     const { garland, marquee, pavilion, star } = state.lights;
     const swayRad = THREE.MathUtils.degToRad(state.swayAngle);
@@ -789,7 +787,7 @@ export class ChristmasTree3DStage {
     a.starPointLight.intensity = star * 2.8 * twinkleStar;
 
     // Sync star halo rays + volumetric core to exact swaying star hub (skip when star light is off)
-    a.updateAnimatedProps?.(t, state.lightCharge, state.skyNightProgress);
+    a.updateAnimatedProps?.(t, state.lightCharge, state.skyNightProgress, dt);
     const starVisible = star > 0.002;
     a.starHaloGroup.visible = starVisible;
     if (starVisible) {
@@ -827,7 +825,7 @@ export class ChristmasTree3DStage {
         }
       }
 
-      this.syncAssemblyVisualState(this.assembly, state);
+      this.syncAssemblyVisualState(this.assembly, state, dt);
 
       // Rate-limit shadow map re-rasterization during continuous sway (~20Hz mobile / ~30Hz desktop),
       // while snapping immediately on initial load, reset (dt <= 0), or when sway settles
