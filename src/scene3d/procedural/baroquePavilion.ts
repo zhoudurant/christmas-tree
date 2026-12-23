@@ -1098,8 +1098,9 @@ export function buildBaroquePavilion(
   // =========================================================================
   const pavFloorGeo = new THREE.CylinderGeometry(1.56, 1.62, 0.044, 48);
   const pavFloorRimGeo = new THREE.TorusGeometry(1.60, 0.018, 8, 52);
-  const canopyCeilingGeo = new THREE.CylinderGeometry(1.56, 1.60, 0.14, 48);
-  const canopyGoldRingOuterGeo = new THREE.TorusGeometry(1.59, 0.026, 10, 52);
+  // Keep ceiling cylinder & outer gold trim ring strictly inside the 6 flat grand plaques' back plane (R <= 1.432 < 1.444)
+  const canopyCeilingGeo = new THREE.CylinderGeometry(1.42, 1.43, 0.14, 48);
+  const canopyGoldRingOuterGeo = new THREE.TorusGeometry(1.41, 0.022, 10, 52);
   const canopyGoldRingInnerGeo = new THREE.TorusGeometry(0.95, 0.020, 8, 36);
   geometries.push(
     pavFloorGeo,
@@ -1124,7 +1125,7 @@ export function buildBaroquePavilion(
 
   const canopyOuterRing = new THREE.Mesh(canopyGoldRingOuterGeo, brushedGoldMat);
   canopyOuterRing.rotation.x = Math.PI / 2;
-  canopyOuterRing.position.y = 1.375;
+  canopyOuterRing.position.y = 1.365;
   pavCenter.add(canopyOuterRing);
 
   const canopyInnerRing = new THREE.Mesh(canopyGoldRingInnerGeo, brightGoldMat);
@@ -1644,8 +1645,8 @@ export function buildBaroquePavilion(
     }
   }
 
-  // Short upper velvet frieze band tucked inside the upper eaves (y = 1.26..1.38) leaving 0.05..1.26 open air!
-  const upperValanceBandGeo = new THREE.CylinderGeometry(1.50, 1.48, 0.13, 40, 1, true, Math.PI * 0.18, Math.PI * 1.64);
+  // Short upper velvet frieze band tucked strictly behind the grand plaques (R <= 1.43 < 1.444, y = 1.255..1.385)
+  const upperValanceBandGeo = new THREE.CylinderGeometry(1.43, 1.42, 0.13, 40, 1, true, Math.PI * 0.18, Math.PI * 1.64);
   geometries.push(upperValanceBandGeo);
   const upperValanceBand = new THREE.Mesh(upperValanceBandGeo, curtainMat);
   upperValanceBand.position.y = 1.32;
