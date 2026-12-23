@@ -8,7 +8,10 @@ import {
   createBaroqueScrollMaps,
   createCandyCaneTexture,
   createCheckeredSkirtTexture,
+  createPillarFabricMaps,
   createVelvetNormalMap,
+  createVintageGiftWrapMaps,
+  createWovenRibbonNormalMap,
 } from './proceduralTextures';
 
 export type BaroquePrototypeMode = 'hybrid' | 'b1' | 'b2';
@@ -349,7 +352,8 @@ function buildCandyCaneMesh(
 }
 
 /**
- * Builds a wrapped luxury Christmas gift box with crossed satin ribbons and twin top bow loops.
+ * Builds a vintage wrapped Christmas gift box with a distinct overhanging lid, subtle shadow seam,
+ * crossed grosgrain fabric ribbons, and sculpted top bow (omitted when stacked beneath another box!).
  */
 function buildWrappedGiftBox(
   w: number,
@@ -357,18 +361,35 @@ function buildWrappedGiftBox(
   d: number,
   boxMat: THREE.Material,
   ribbonMat: THREE.Material,
+  seamMat: THREE.Material,
   geometries: THREE.BufferGeometry[],
+  hasTopBow = true,
 ): THREE.Group {
   const g = new THREE.Group();
-  const bodyGeo = new THREE.BoxGeometry(w, h, d);
-  const ribXGeo = new THREE.BoxGeometry(w + 0.008, h + 0.008, Math.max(0.028, d * 0.15));
-  const ribZGeo = new THREE.BoxGeometry(Math.max(0.028, w * 0.15), h + 0.008, d + 0.008);
-  const loopGeo = new THREE.TorusGeometry(Math.min(w, d) * 0.16, 0.012, 6, 12);
-  geometries.push(bodyGeo, ribXGeo, ribZGeo, loopGeo);
+  const lidH = Math.max(0.036, Math.min(0.068, h * 0.24));
+  const bodyH = Math.max(0.04, h - lidH);
+  const lidOverhang = 0.008;
+
+  // Slightly inset lower box body + crisp overhanging vintage lid + dark hairline shadow seam
+  const bodyGeo = new THREE.BoxGeometry(w, bodyH, d);
+  const lidGeo = new THREE.BoxGeometry(w + lidOverhang, lidH, d + lidOverhang);
+  const seamGeo = new THREE.BoxGeometry(w + lidOverhang * 0.45, 0.005, d + lidOverhang * 0.45);
+  const ribW = Math.max(0.024, Math.min(w, d) * 0.14);
+  const ribXGeo = new THREE.BoxGeometry(w + lidOverhang + 0.005, h + 0.005, ribW);
+  const ribZGeo = new THREE.BoxGeometry(ribW, h + 0.005, d + lidOverhang + 0.005);
+  geometries.push(bodyGeo, lidGeo, seamGeo, ribXGeo, ribZGeo);
 
   const body = new THREE.Mesh(bodyGeo, boxMat);
-  body.position.y = h * 0.5;
+  body.position.y = bodyH * 0.5;
   g.add(body);
+
+  const seam = new THREE.Mesh(seamGeo, seamMat);
+  seam.position.y = bodyH - 0.001;
+  g.add(seam);
+
+  const lid = new THREE.Mesh(lidGeo, boxMat);
+  lid.position.y = bodyH + lidH * 0.5;
+  g.add(lid);
 
   const rx = new THREE.Mesh(ribXGeo, ribbonMat);
   rx.position.y = h * 0.5;
@@ -378,11 +399,34 @@ function buildWrappedGiftBox(
   rz.position.y = h * 0.5;
   g.add(rz);
 
-  for (const ang of [Math.PI * 0.25, -Math.PI * 0.25]) {
-    const loop = new THREE.Mesh(loopGeo, ribbonMat);
-    loop.position.set(0, h + Math.min(w, d) * 0.11, 0);
-    loop.rotation.y = ang;
-    g.add(loop);
+  if (hasTopBow) {
+    const bowR = Math.min(w, d) * 0.155;
+    const loopGeo = new THREE.TorusGeometry(bowR, Math.max(0.008, bowR * 0.30), 7, 14);
+    loopGeo.scale(1.18, 0.78, 0.86);
+    const knotGeo = new THREE.SphereGeometry(Math.max(0.013, bowR * 0.42), 8, 6);
+    knotGeo.scale(1.0, 0.76, 1.0);
+    const tailGeo = new THREE.BoxGeometry(bowR * 1.45, 0.004, ribW * 0.72);
+    geometries.push(loopGeo, knotGeo, tailGeo);
+
+    const knot = new THREE.Mesh(knotGeo, ribbonMat);
+    knot.position.set(0, h + bowR * 0.42, 0);
+    g.add(knot);
+
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const loop = new THREE.Mesh(loopGeo, ribbonMat);
+      loop.position.set(Math.cos(ang) * bowR * 0.58, h + bowR * 0.62, Math.sin(ang) * bowR * 0.58);
+      loop.rotation.y = -ang;
+      loop.rotation.z = 0.26;
+      g.add(loop);
+    }
+
+    for (const dir of [-1, 1]) {
+      const tail = new THREE.Mesh(tailGeo, ribbonMat);
+      tail.position.set(dir * bowR * 0.92, h + 0.005, dir * bowR * 0.44);
+      tail.rotation.y = dir * 0.42;
+      g.add(tail);
+    }
   }
 
   return g;
@@ -656,9 +700,23 @@ export function buildBaroquePavilion(
   const rng = createRng(20261226);
 
   const velvetNormal = createVelvetNormalMap();
+  const pillarFabricMaps = createPillarFabricMaps();
+  const giftHarlequinMaps = createVintageGiftWrapMaps('harlequin');
+  const giftCrimsonMaps = createVintageGiftWrapMaps('crimson');
+  const giftKraftGoldMaps = createVintageGiftWrapMaps('kraftGold');
+  const ribbonNormal = createWovenRibbonNormalMap();
   const candyTex = createCandyCaneTexture();
   const skirtTex = createCheckeredSkirtTexture();
-  disposables.push(velvetNormal, candyTex, skirtTex);
+  disposables.push(
+    velvetNormal,
+    pillarFabricMaps,
+    giftHarlequinMaps,
+    giftCrimsonMaps,
+    giftKraftGoldMaps,
+    ribbonNormal,
+    candyTex,
+    skirtTex,
+  );
 
   // Commercial PBR materials (all unified under holiday snow & sway shaders)
   const brushedGoldMat = new THREE.MeshStandardMaterial({
@@ -683,6 +741,74 @@ export function buildBaroquePavilion(
     sheenRoughness: 0.58,
     sheenColor: new THREE.Color('#b83446'),
     envMapIntensity: 0.72,
+  });
+  // Tactile woven herringbone-velvet upholstery fabric dedicated to the central structural pillar
+  const pillarFabricMat = new THREE.MeshPhysicalMaterial({
+    map: pillarFabricMaps.colorMap,
+    normalMap: pillarFabricMaps.normalMap,
+    normalScale: new THREE.Vector2(1.65, 1.65),
+    roughnessMap: pillarFabricMaps.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.02,
+    sheen: 1.0,
+    sheenRoughness: 0.54,
+    sheenColor: new THREE.Color('#cf5667'),
+    envMapIntensity: 0.78,
+  });
+  // Distressed vintage holiday gift-wrap paper materials (aged patina, creases, paper grain & worn edges)
+  const giftHarlequinMat = new THREE.MeshStandardMaterial({
+    map: giftHarlequinMaps.colorMap,
+    normalMap: giftHarlequinMaps.normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: giftHarlequinMaps.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.03,
+    envMapIntensity: 0.70,
+  });
+  const giftCrimsonMat = new THREE.MeshStandardMaterial({
+    map: giftCrimsonMaps.colorMap,
+    normalMap: giftCrimsonMaps.normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: giftCrimsonMaps.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.06,
+    envMapIntensity: 0.75,
+  });
+  const giftKraftGoldMat = new THREE.MeshStandardMaterial({
+    map: giftKraftGoldMaps.colorMap,
+    normalMap: giftKraftGoldMaps.normalMap,
+    normalScale: new THREE.Vector2(1.20, 1.20),
+    roughnessMap: giftKraftGoldMaps.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.14,
+    envMapIntensity: 0.82,
+  });
+  const giftLidSeamMat = new THREE.MeshStandardMaterial({
+    color: '#241410',
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const vintageGoldRibbonMat = new THREE.MeshPhysicalMaterial({
+    color: '#c9a35b',
+    normalMap: ribbonNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.44,
+    metalness: 0.42,
+    sheen: 0.78,
+    sheenRoughness: 0.48,
+    sheenColor: new THREE.Color('#f0d89d'),
+    envMapIntensity: 1.05,
+  });
+  const vintageRedRibbonMat = new THREE.MeshPhysicalMaterial({
+    color: '#7c1721',
+    normalMap: ribbonNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.56,
+    metalness: 0.08,
+    sheen: 0.88,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color('#c84452'),
+    envMapIntensity: 0.82,
   });
   const curtainMat = new THREE.MeshPhysicalMaterial({
     color: '#570914',
@@ -756,6 +882,13 @@ export function buildBaroquePavilion(
     brushedGoldMat,
     brightGoldMat,
     burgundyVelvetMat,
+    pillarFabricMat,
+    giftHarlequinMat,
+    giftCrimsonMat,
+    giftKraftGoldMat,
+    giftLidSeamMat,
+    vintageGoldRibbonMat,
+    vintageRedRibbonMat,
     curtainMat,
     candyMat,
     skirtMat,
@@ -772,6 +905,13 @@ export function buildBaroquePavilion(
     brushedGoldMat,
     brightGoldMat,
     burgundyVelvetMat,
+    pillarFabricMat,
+    giftHarlequinMat,
+    giftCrimsonMat,
+    giftKraftGoldMat,
+    giftLidSeamMat,
+    vintageGoldRibbonMat,
+    vintageRedRibbonMat,
     curtainMat,
     candyMat,
     skirtMat,
@@ -782,11 +922,23 @@ export function buildBaroquePavilion(
     bearDarkMat,
     bearWhiteMat,
   ].entries()) {
+    const isShelteredInterior =
+      m === curtainMat ||
+      m === pillarFabricMat ||
+      m === giftHarlequinMat ||
+      m === giftCrimsonMat ||
+      m === giftKraftGoldMat ||
+      m === giftLidSeamMat ||
+      m === vintageGoldRibbonMat ||
+      m === vintageRedRibbonMat ||
+      m === bearFurMat ||
+      m === bearMuzzleMat ||
+      m === bearDarkMat;
     patchGlbMaterialWithHolidayEffects(m, uniforms, {
       enableSnow: true,
       enableTextureLights: false,
-      snowStrength: m === curtainMat || m === bearFurMat || m === bearMuzzleMat || m === bearDarkMat ? 0.22 : 0.82,
-      cacheKey: `proc-pavilion-mat-${idx}-v3`,
+      snowStrength: isShelteredInterior ? 0.16 : 0.82,
+      cacheKey: `proc-pavilion-mat-${idx}-v4`,
       materialRole: 'ornament',
     });
   }
@@ -887,17 +1039,35 @@ export function buildBaroquePavilion(
   canopyInnerRing.position.y = 1.368;
   pavCenter.add(canopyInnerRing);
 
-  // Elegant central fluted burgundy-and-gold structural column anchoring the 8m tree (leaves 74% hollow sightlines!)
-  const centerShaftGeo = new THREE.CylinderGeometry(0.32, 0.36, 1.34, 24);
+  // Elegant central upholstered fabric structural column anchoring the 8m tree (leaves 74% hollow sightlines!)
+  // Subtle 8-panel pillowed upholstery profile tucked cleanly between the 8 vertical brass ribs
+  const centerShaftGeo = new THREE.CylinderGeometry(0.32, 0.36, 1.34, 48, 12, true);
+  const csPos = centerShaftGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < csPos.count; i++) {
+    const x = csPos.getX(i);
+    const y = csPos.getY(i);
+    const z = csPos.getZ(i);
+    const ang = Math.atan2(x, z);
+    // Gentle soft-tufted fabric swell between the 8 gold ribs + subtle gathering near the 3 gold hoops
+    const panelSwell = Math.abs(Math.sin(ang * 4)) * 0.011;
+    const bandPinch =
+      Math.exp(-Math.pow((y - (0.34 - 0.70)) * 16, 2)) +
+      Math.exp(-Math.pow((y - (0.72 - 0.70)) * 16, 2)) +
+      Math.exp(-Math.pow((y - (1.10 - 0.70)) * 16, 2));
+    const scaleR = 1.0 + panelSwell - bandPinch * 0.014;
+    csPos.setX(i, x * scaleR);
+    csPos.setZ(i, z * scaleR);
+  }
+  centerShaftGeo.computeVertexNormals();
   const centerBaseGeo = new THREE.CylinderGeometry(0.42, 0.48, 0.12, 24);
   const centerCapGeo = new THREE.CylinderGeometry(0.46, 0.34, 0.14, 24);
-  const centerBandGeo = new THREE.TorusGeometry(0.345, 0.018, 8, 28);
+  const centerBandGeo = new THREE.TorusGeometry(0.348, 0.018, 8, 32);
   const centerRibGeo = new THREE.CylinderGeometry(0.014, 0.014, 1.24, 6);
   const bulbGeo = new THREE.SphereGeometry(0.022, 8, 6);
   const berryGeo = new THREE.SphereGeometry(0.025, 8, 6);
   geometries.push(centerShaftGeo, centerBaseGeo, centerCapGeo, centerBandGeo, centerRibGeo, bulbGeo, berryGeo);
 
-  const centerShaft = new THREE.Mesh(centerShaftGeo, burgundyVelvetMat);
+  const centerShaft = new THREE.Mesh(centerShaftGeo, pillarFabricMat);
   centerShaft.position.y = 0.70;
   pavCenter.add(centerShaft);
 
@@ -921,13 +1091,14 @@ export function buildBaroquePavilion(
     rib.position.set(Math.sin(a) * 0.34, 0.70, Math.cos(a) * 0.34);
     pavCenter.add(rib);
   }
-  // Spiral fairy bulbs glowing gently around the central column inside the hollow pavilion
+  // Spiral fairy bulbs glowing gently around the upholstered central column (hugging taper cleanly)
   for (let i = 0; i < 24; i++) {
     const t = i / 23;
     const a = t * Math.PI * 4.5;
     const y = 0.24 + t * 0.98;
+    const colR = THREE.MathUtils.lerp(0.382, 0.348, t);
     const cb = new THREE.Mesh(bulbGeo, pavilionBulbMat);
-    cb.position.set(Math.sin(a) * 0.365, y, Math.cos(a) * 0.365);
+    cb.position.set(Math.sin(a) * colR, y, Math.cos(a) * colR);
     pavCenter.add(cb);
   }
 
@@ -1042,14 +1213,32 @@ export function buildBaroquePavilion(
     return true;
   };
 
-  // Stacked pair of checkered gift boxes cleanly outside the golden stage (dist = 0.70 > 0.51 + 0.14) & candy canes!
-  const archBoxBig = buildWrappedGiftBox(0.20, 0.20, 0.20, skirtMat, brightGoldMat, geometries);
+  // Stacked pair of vintage gift boxes cleanly outside the golden stage (dist = 0.70 > 0.51 + 0.14) & candy canes!
+  const archBoxBig = buildWrappedGiftBox(
+    0.20,
+    0.20,
+    0.20,
+    giftHarlequinMat,
+    vintageGoldRibbonMat,
+    giftLidSeamMat,
+    geometries,
+    false,
+  );
   archBoxBig.position.set(-0.62, 0.044, 0.80);
   archBoxBig.rotation.y = 0.24;
   pavCenter.add(archBoxBig);
   floorDiscs.push({ x: -0.62, z: 0.80, r: 0.15 });
 
-  const archBoxSmall = buildWrappedGiftBox(0.14, 0.13, 0.14, burgundyVelvetMat, brightGoldMat, geometries);
+  const archBoxSmall = buildWrappedGiftBox(
+    0.14,
+    0.13,
+    0.14,
+    giftCrimsonMat,
+    vintageGoldRibbonMat,
+    giftLidSeamMat,
+    geometries,
+    true,
+  );
   archBoxSmall.position.set(-0.62, 0.244, 0.80);
   archBoxSmall.rotation.y = -0.18;
   pavCenter.add(archBoxSmall);
@@ -1108,9 +1297,18 @@ export function buildBaroquePavilion(
     if (!canPlaceFloorDisc(gx, gz, footR)) continue;
     floorDiscs.push({ x: gx, z: gz, r: footR });
 
-    const boxMat = gp.style === 'check' ? skirtMat : gp.style === 'velvet' ? burgundyVelvetMat : brushedGoldMat;
-    const ribMat = gp.style === 'gold' ? redGlassMat : brightGoldMat;
-    const box = buildWrappedGiftBox(gp.w, gp.h, gp.d, boxMat, ribMat, geometries);
+    const boxMat = gp.style === 'check' ? giftHarlequinMat : gp.style === 'velvet' ? giftCrimsonMat : giftKraftGoldMat;
+    const ribMat = gp.style === 'gold' ? vintageRedRibbonMat : vintageGoldRibbonMat;
+    const box = buildWrappedGiftBox(
+      gp.w,
+      gp.h,
+      gp.d,
+      boxMat,
+      ribMat,
+      giftLidSeamMat,
+      geometries,
+      !gp.stackTop,
+    );
     box.position.set(gx, 0.044, gz);
     box.rotation.y = gp.rotY;
     pavCenter.add(box);
@@ -1120,9 +1318,11 @@ export function buildBaroquePavilion(
         gp.w * 0.62,
         gp.h * 0.58,
         gp.d * 0.62,
-        gp.style === 'check' ? burgundyVelvetMat : skirtMat,
-        brightGoldMat,
+        gp.style === 'check' ? giftCrimsonMat : giftHarlequinMat,
+        vintageGoldRibbonMat,
+        giftLidSeamMat,
         geometries,
+        true,
       );
       topBox.position.set(gx, 0.044 + gp.h, gz);
       topBox.rotation.y = gp.rotY + 0.55;
@@ -1317,6 +1517,10 @@ export function buildBaroquePavilion(
     candyMat,
     miniSpruceCoreMat,
     burgundyVelvetMat,
+    pillarFabricMat,
+    giftHarlequinMat,
+    giftCrimsonMat,
+    giftKraftGoldMat,
   ]);
   mergeStaticHierarchyByMaterial(staticRoot, group, geometries, depthMaterial, shadowCastingMats);
 
