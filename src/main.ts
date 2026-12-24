@@ -41,6 +41,7 @@ const UNWRAP_DURATION_MS = 520;
 const CONTEXT_LOST_RECOVERY_TIMEOUT_MS = 8000;
 const HD_CACHE_STORAGE_KEY = 'christmas-tree:hd-cached-sig:v1';
 const HD_UPGRADE_DELAY_MS = 1400;
+const LIT_NEBULA_PROMPT_DELAY_MS = 5000;
 
 function withModelHash(relModelPath: string): string {
   const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
@@ -94,6 +95,7 @@ async function bootstrap(): Promise<void> {
   const gestureToast = requireElement<HTMLElement>('gestureToast');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
   const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
+  const nebulaEntrySlot = requireElement<HTMLElement>('nebulaEntrySlot');
   const nebulaEnterBtn = requireElement<HTMLButtonElement>('nebulaEnterBtn');
   const nebulaExitBtn = requireElement<HTMLButtonElement>('nebulaExitBtn');
   const nebulaGestureLegend = requireElement<HTMLElement>('nebulaGestureLegend');
@@ -461,8 +463,37 @@ async function bootstrap(): Promise<void> {
   let lastNebulaParticlesAttr = '';
   let lastNebulaShapeAttr: NebulaShapeId = 'tree';
   let lastGestureStatusAttr = 'idle';
-  let autoCameraRequestedInCycle = false;
+  let nebulaPromptTimerId: number | null = null;
+  let nebulaPromptOpen = false;
   let lastModelReady = '';
+
+  const setNebulaPromptOpen = (open: boolean): void => {
+    nebulaPromptOpen = open;
+    appShell.dataset.nebulaPrompt = open ? 'open' : 'hidden';
+    nebulaEntrySlot.setAttribute('aria-hidden', String(!open));
+    nebulaEnterBtn.disabled = !open;
+    nebulaEnterBtn.tabIndex = open ? 0 : -1;
+    nebulaEnterBtn.setAttribute('aria-hidden', String(!open));
+  };
+
+  const clearNebulaPromptTimer = (): void => {
+    if (nebulaPromptTimerId !== null) {
+      window.clearTimeout(nebulaPromptTimerId);
+      nebulaPromptTimerId = null;
+    }
+  };
+
+  const scheduleNebulaPrompt = (): void => {
+    clearNebulaPromptTimer();
+    setNebulaPromptOpen(false);
+    nebulaPromptTimerId = window.setTimeout(() => {
+      nebulaPromptTimerId = null;
+      if (state.phase === 'lit_complete' && hasEntered && !snowWipeActive && !isContextLost) {
+        setNebulaPromptOpen(true);
+      }
+    }, LIT_NEBULA_PROMPT_DELAY_MS);
+  };
+  setNebulaPromptOpen(false);
 
   const syncNebulaShapeUi = (shape: NebulaShapeId): void => {
     lastNebulaShapeAttr = shape;
@@ -505,13 +536,9 @@ async function bootstrap(): Promise<void> {
       lastPhaseAttr = next.phase;
       appShell.dataset.phase = next.phase;
 
-      const canEnterNebula = next.phase === 'singularity_ready';
-      nebulaEnterBtn.disabled = !canEnterNebula;
-      nebulaEnterBtn.tabIndex = canEnterNebula ? 0 : -1;
-      nebulaEnterBtn.setAttribute('aria-hidden', String(!canEnterNebula));
-
       const canExitNebula =
         next.phase === 'nebula_blooming' || next.phase === 'nebula_active';
+      nebulaExitBtn.hidden = !canExitNebula;
       nebulaExitBtn.disabled = !canExitNebula;
       nebulaExitBtn.tabIndex = canExitNebula ? 0 : -1;
       nebulaExitBtn.setAttribute('aria-hidden', String(!canExitNebula));
@@ -522,18 +549,23 @@ async function bootstrap(): Promise<void> {
         chip.tabIndex = canExitNebula ? 0 : -1;
       }
 
-      // Auto-request webcam when "进入星云" appears so users don't need to toggle manually
-      if (canEnterNebula && !autoCameraRequestedInCycle && gestureService.getStatus() === 'idle') {
-        autoCameraRequestedInCycle = true;
-        void gestureService.start();
-      }
-      if (next.phase === 'snow_covered' || next.phase === 'lit_complete') {
-        autoCameraRequestedInCycle = false;
+      if (next.phase === 'lit_complete') {
+        scheduleNebulaPrompt();
+      } else {
+        clearNebulaPromptTimer();
+        if (nebulaPromptOpen) {
+          setNebulaPromptOpen(false);
+        }
       }
 
-      // Lock bottom slider during singularity hold & immersed nebula viewing; restore cleanly in realistic scene
+      // Hide & lock bottom slider once tree is fully lit (and throughout nebula transition & active view)
       if (!snowWipeActive) {
-        slider.setDisabled(canEnterNebula || canExitNebula);
+        const hideSlider =
+          next.phase === 'lit_complete' ||
+          next.phase === 'gathering_nebula' ||
+          next.phase === 'singularity_ready' ||
+          canExitNebula;
+        slider.setDisabled(hideSlider);
       }
     }
     const gatherAttr = next.nebulaGatherProgress.toFixed(2);
@@ -607,11 +639,15 @@ async function bootstrap(): Promise<void> {
     if (res.state === state) return false;
     state = res.state;
     if (action.kind === 'enter_nebula') {
+      clearNebulaPromptTimer();
+      setNebulaPromptOpen(false);
       stage.setNebulaShape('tree', true);
       syncNebulaShapeUi('tree');
     } else if (action.kind === 'exit_nebula') {
       slider.reset();
-      autoCameraRequestedInCycle = false;
+      if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
+        gestureService.stop();
+      }
     }
     if (res.events.length > 0) {
       stage.ingestEvents(res.events, state);
@@ -638,6 +674,10 @@ async function bootstrap(): Promise<void> {
   nebulaEnterBtn.addEventListener('click', () => {
     sound.unlock();
     syncMuteButton();
+    // Synchronously request local webcam permission on user confirmation of the prompt notice
+    if (gestureService.getStatus() === 'idle' || gestureService.getStatus() === 'error') {
+      void gestureService.start();
+    }
     triggerNebulaAction({ kind: 'enter_nebula', source: 'button' });
   });
 
@@ -662,8 +702,6 @@ async function bootstrap(): Promise<void> {
     }, durationMs);
   };
 
-  let gestureActiveFistGather = false;
-  let gestureFistPhaseRad = 0;
   let lastGestureHandCx: number | null = null;
   let lastGesturePulseMs = 0;
 
@@ -673,7 +711,7 @@ async function bootstrap(): Promise<void> {
       appShell.dataset.gestureStatus = status;
     }
     gestureCamPanel.dataset.status = status;
-    const panelVisible = status === 'loading' || status === 'running';
+    const panelVisible = status === 'running';
     gestureCamPanel.setAttribute('aria-hidden', String(!panelVisible));
     gestureBtn.setAttribute('aria-pressed', String(status === 'running'));
     gestureBtn.classList.toggle('is-loading', status === 'loading');
@@ -682,7 +720,6 @@ async function bootstrap(): Promise<void> {
       status === 'running' ? '手势识别已开启，点击关闭' : '开启摄像头手势识别',
     );
     if (status === 'idle' || status === 'error') {
-      gestureActiveFistGather = false;
       lastGestureHandCx = null;
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
     }
@@ -693,26 +730,16 @@ async function bootstrap(): Promise<void> {
 
   const handleGestureFrame = (out: GestureOutput): void => {
     if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) {
-      gestureActiveFistGather = false;
       return;
     }
 
     if (!out.committed) {
-      gestureActiveFistGather = false;
       lastGestureHandCx = null;
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
       return;
     }
 
-    // 1. In lit realistic scene, holding a closed fist gently gathers the scene into the center singularity
-    if (state.phase === 'lit_complete' || state.phase === 'gathering_nebula') {
-      gestureActiveFistGather = out.label === 'fist';
-      lastGestureHandCx = null;
-      return;
-    }
-    gestureActiveFistGather = false;
-
-    // 2. At singularity_ready, opening palm (five) or finger-heart wakes the 26,000-particle nebula directly!
+    // 1. At singularity_ready, opening palm (five) or finger-heart wakes the 26,000-particle nebula directly!
     if (state.phase === 'singularity_ready') {
       if (out.label === 'five' || out.label === 'heart') {
         sound.unlock();
@@ -725,7 +752,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // 3. Inside 26,000-particle nebula mode:
+    // 2. Inside 26,000-particle nebula mode:
     //    ✊ fist -> core (星核), 🖐 five -> tree (圣诞树), ✌️ two -> galaxy (旋涡银河),
     //    🫰 heart (single-hand finger heart) -> heart (立体爱心), ☝️ point -> flake (冰晶雪花)
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
@@ -882,6 +909,11 @@ async function bootstrap(): Promise<void> {
 
   resetBtn.addEventListener('click', () => {
     if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) return;
+    clearNebulaPromptTimer();
+    setNebulaPromptOpen(false);
+    if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
+      gestureService.stop();
+    }
     snowWipeActive = true;
     snowWipeElapsed = 0;
     snowWipeResetApplied = false;
@@ -1001,20 +1033,7 @@ async function bootstrap(): Promise<void> {
         }
       } else {
         const sample = slider.sample(clampedDt);
-        // When camera gesture holds a closed fist after full illumination (and user isn't dragging the slider),
-        // synthesize a smooth oscillatory gather drive so users can collapse into the singularity hands-free.
-        let drivePos = sample.position;
-        let driveDragging = sample.isDragging;
-        if (
-          !sample.isDragging &&
-          gestureActiveFistGather &&
-          (state.phase === 'lit_complete' || state.phase === 'gathering_nebula')
-        ) {
-          gestureFistPhaseRad += clampedDt * Math.PI * 2 * 1.45;
-          drivePos = Math.sin(gestureFistPhaseRad) * 0.74;
-          driveDragging = true;
-        }
-        const input = sanitizeSliderInput(drivePos, clampedDt, driveDragging);
+        const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
         const result = stepSimulation(state, input);
         state = result.state;
 

@@ -42,6 +42,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   stageTransitionBeat: 0.28,
   litCompleteBeat: 0.45,
   nebulaGatherEnergy: 10.2,
+  nebulaGatherDurationSec: 2.35,
   nebulaBloomDurationSec: 2.05,
   springStiffness: 92,
   springDamping: 7.4,
@@ -155,6 +156,7 @@ export function createStateAtProgress(
     nebulaGatherEnergy: 0,
     nebulaGatherProgress: 0,
     nebulaBloomProgress: 0,
+    nebulaAutoTransition: false,
     snowPatches: computeSnowPatches(snowClearedFraction),
     shakeActivity: 0,
     elapsedTime,
@@ -172,6 +174,22 @@ export function applyNebulaAction(
   config: PhysicsConfig = DEFAULT_PHYSICS_CONFIG,
 ): StepResult {
   if (action.kind === 'enter_nebula') {
+    if (prev.phase === 'lit_complete') {
+      // Begin one-shot cinematic sequence: real scene dissolves in-place into particles ->
+      // vortex gathers to center singularity -> automatically blooms into 26,000-particle tree.
+      const nextState: TreeSimulationState = {
+        ...prev,
+        phase: 'gathering_nebula',
+        nebulaGatherEnergy: 0.08,
+        nebulaGatherProgress: clamp(0.08 / config.nebulaGatherEnergy, 0, 1),
+        nebulaBloomProgress: 0,
+        nebulaAutoTransition: true,
+        swayAngle: 0,
+        swayVelocity: 0,
+        shakeActivity: 0,
+      };
+      return { state: nextState, events: [] };
+    }
     if (prev.phase !== 'singularity_ready') {
       return { state: prev, events: [] };
     }
@@ -183,6 +201,7 @@ export function applyNebulaAction(
       nebulaGatherEnergy: config.nebulaGatherEnergy,
       nebulaGatherProgress: 1,
       nebulaBloomProgress: 0,
+      nebulaAutoTransition: false,
       swayAngle: 0,
       swayVelocity: 0,
       shakeActivity: 0,
@@ -191,10 +210,11 @@ export function applyNebulaAction(
     return { state: nextState, events: [{ kind: 'nebula_entered' }] };
   }
 
-  // exit_nebula: return gracefully to the fully lit night realistic tree so the user can gather again anytime
+  // exit_nebula: return gracefully to the fully lit night realistic tree
   if (
     prev.phase !== 'nebula_blooming' &&
     prev.phase !== 'nebula_active' &&
+    prev.phase !== 'gathering_nebula' &&
     prev.phase !== 'singularity_ready'
   ) {
     return { state: prev, events: [] };
@@ -208,6 +228,7 @@ export function applyNebulaAction(
     nebulaGatherEnergy: 0,
     nebulaGatherProgress: 0,
     nebulaBloomProgress: 0,
+    nebulaAutoTransition: false,
     transitionCooldown: config.litCompleteBeat,
     swayAngle: 0,
     swayVelocity: 0,
@@ -303,6 +324,8 @@ export function stepSimulation(
   let lightEnergy = prev.lightEnergy;
   let nebulaGatherEnergy = prev.nebulaGatherEnergy;
   let nebulaBloomProgress = prev.nebulaBloomProgress;
+  let nebulaAutoTransition = prev.nebulaAutoTransition;
+  let autoEnteredNebulaNow = false;
   const triggered = new Set<MilestoneEvent['kind']>(prev.triggeredMilestones);
   const isInNebulaMode = prev.phase === 'nebula_blooming' || prev.phase === 'nebula_active';
 
@@ -329,21 +352,34 @@ export function stepSimulation(
         transitionCooldown = config.litCompleteBeat;
       }
     }
+  } else if (prev.phase === 'gathering_nebula' && nebulaAutoTransition) {
+    // Automatic two-stage cinematic gather -> seamless supernova bloom into nebula tree
+    const gatherDur = Math.max(0.25, config.nebulaGatherDurationSec);
+    nebulaGatherEnergy = Math.min(
+      config.nebulaGatherEnergy,
+      nebulaGatherEnergy + (config.nebulaGatherEnergy / gatherDur) * dt,
+    );
+    if (nebulaGatherEnergy >= config.nebulaGatherEnergy) {
+      if (!triggered.has('singularity_ready')) {
+        triggered.add('singularity_ready');
+        events.push({ kind: 'singularity_ready' });
+      }
+      if (!triggered.has('nebula_entered')) {
+        triggered.add('nebula_entered');
+        events.push({ kind: 'nebula_entered' });
+      }
+      nebulaAutoTransition = false;
+      nebulaBloomProgress = 0;
+      autoEnteredNebulaNow = true;
+    }
   } else {
-    // Fully illuminated night tree: continuing to slide gathers the realistic scene toward the center singularity
+    // Fully illuminated night tree stays peaceful (slider hidden; nebula entered via prompt modal)
     if (shakeWork > 0.06) {
       events.push({
         kind: 'sparkle_burst',
         intensity: clamp(shakeWork / 0.45, 0.2, 1),
         lateralVelocity: clamp(swayVelocity * 4.5, -180, 180),
       });
-    }
-    if (transitionCooldown <= 0 && shakeWork > 0 && nebulaGatherEnergy < config.nebulaGatherEnergy) {
-      nebulaGatherEnergy = Math.min(config.nebulaGatherEnergy, nebulaGatherEnergy + shakeWork);
-      if (nebulaGatherEnergy >= config.nebulaGatherEnergy && !triggered.has('singularity_ready')) {
-        triggered.add('singularity_ready');
-        events.push({ kind: 'singularity_ready' });
-      }
     }
   }
 
@@ -396,7 +432,9 @@ export function stepSimulation(
   checkCircuit('fully_lit', lightCharge, 1.0);
 
   let phase: TreePhase;
-  if (isInNebulaMode) {
+  if (autoEnteredNebulaNow) {
+    phase = 'nebula_blooming';
+  } else if (isInNebulaMode) {
     phase = nebulaBloomProgress >= 1 ? 'nebula_active' : 'nebula_blooming';
   } else if (lightCharge >= 1) {
     if (nebulaGatherProgress >= 1) {
@@ -414,6 +452,8 @@ export function stepSimulation(
     phase = 'snow_covered';
   }
 
+  const freezeMotion = isInNebulaMode || autoEnteredNebulaNow || phase === 'gathering_nebula';
+
   const nextState: TreeSimulationState = {
     phase,
     wasDragging: input.isDragging,
@@ -421,8 +461,8 @@ export function stepSimulation(
     sliderVelocity,
     lastMotionDir,
     travelSinceReversal,
-    swayAngle: isInNebulaMode ? 0 : swayAngle,
-    swayVelocity: isInNebulaMode ? 0 : swayVelocity,
+    swayAngle: freezeMotion ? 0 : swayAngle,
+    swayVelocity: freezeMotion ? 0 : swayVelocity,
     bearSwayAngle,
     snowEnergy,
     snowRemaining,
@@ -434,8 +474,9 @@ export function stepSimulation(
     nebulaGatherEnergy,
     nebulaGatherProgress,
     nebulaBloomProgress,
+    nebulaAutoTransition,
     snowPatches,
-    shakeActivity: isInNebulaMode ? 0 : shakeActivity,
+    shakeActivity: freezeMotion ? 0 : shakeActivity,
     elapsedTime: prev.elapsedTime + dt,
     triggeredMilestones: Array.from(triggered),
   };

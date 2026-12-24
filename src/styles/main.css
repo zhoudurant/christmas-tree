@@ -870,7 +870,6 @@ body {
 
 /* === Hide interior HUD cleanly before user enters the scene === */
 .app-shell[data-entered='false'] .top-controls,
-.app-shell[data-entered='false'] .nebula-corner-controls,
 .app-shell[data-entered='false'] .nebula-entry-slot,
 .app-shell[data-entered='false'] .nebula-gesture-legend,
 .app-shell[data-entered='false'] .gesture-cam-panel,
@@ -880,7 +879,9 @@ body {
   pointer-events: none;
 }
 
-/* Hide bottom slider cleanly once gathered at singularity or immersed in 26,000-particle nebula mode */
+/* Hide bottom slider cleanly once realistic night view is fully lit, during nebula transition, or in nebula mode */
+.app-shell[data-phase='lit_complete'] .control-dock,
+.app-shell[data-phase='gathering_nebula'] .control-dock,
 .app-shell[data-phase='singularity_ready'] .control-dock,
 .app-shell[data-phase='nebula_blooming'] .control-dock,
 .app-shell[data-phase='nebula_active'] .control-dock {
@@ -890,96 +891,98 @@ body {
   transform: translate(-50%, 16px);
 }
 
-/* === Top-left "返回实景" subtle corner pill in nebula mode === */
-.nebula-corner-controls {
-  position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
-  z-index: 20;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-6px);
-  transition:
-    opacity 360ms ease,
-    visibility 360ms ease,
-    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.app-shell[data-entered='true'][data-phase='nebula_blooming'] .nebula-corner-controls,
-.app-shell[data-entered='true'][data-phase='nebula_active'] .nebula-corner-controls {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
+/* === Top-right Bear Return-to-Real-Scene Icon Button (shown ONLY in nebula mode) === */
 .nebula-exit-btn {
-  padding: 0 14px 0 10px;
-  gap: 5px;
-  border-color: rgba(176, 224, 255, 0.36);
-  background: rgba(10, 18, 36, 0.44);
-  color: #eef6ff;
+  display: none;
+  border-color: rgba(255, 224, 152, 0.56);
+  background: rgba(24, 30, 52, 0.54);
+  color: #ffe7b0;
+  box-shadow:
+    0 4px 16px rgba(8, 14, 30, 0.36),
+    0 0 14px rgba(255, 214, 126, 0.22),
+    inset 0 1px 0 rgba(255, 248, 224, 0.3);
+}
+
+.app-shell[data-entered='true'][data-phase='nebula_blooming'] .nebula-exit-btn,
+.app-shell[data-entered='true'][data-phase='nebula_active'] .nebula-exit-btn {
+  display: inline-flex;
 }
 
 .nebula-exit-btn:hover {
-  background: rgba(16, 28, 54, 0.68);
-  border-color: rgba(255, 222, 148, 0.65);
+  background: rgba(34, 42, 70, 0.78);
+  border-color: rgba(255, 232, 174, 0.88);
+  color: #fff4d2;
 }
 
-/* === Glassmorphic Luminous "进入星云" Button === */
+/* === Glassmorphic Nebula Entry & Oath Prompt Card (floats in ~5s after full lit night) === */
 .nebula-entry-slot {
   position: fixed;
   left: 50%;
-  bottom: max(54px, calc(env(safe-area-inset-bottom) + 46px));
-  transform: translate(-50%, 16px);
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 22px));
+  width: min(336px, calc(100vw - 28px));
+  transform: translate(-50%, 18px) scale(0.97);
   z-index: 22;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity 420ms ease,
-    visibility 420ms ease,
-    transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 460ms ease,
+    visibility 460ms ease,
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-entry-slot {
+.app-shell[data-entered='true'][data-nebula-prompt='open'] .nebula-entry-slot {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
+}
+
+.nebula-prompt-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 13px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 228, 164, 0.36);
+  background: linear-gradient(
+    180deg,
+    rgba(10, 18, 38, 0.72) 0%,
+    rgba(8, 14, 30, 0.82) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 18px 42px rgba(3, 8, 22, 0.62),
+    0 0 32px rgba(114, 198, 255, 0.14),
+    inset 0 1px 0 rgba(255, 248, 224, 0.24);
 }
 
 .nebula-enter-btn {
   position: relative;
   overflow: hidden;
-  display: inline-flex;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  height: 50px;
-  padding: 0 32px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 228, 160, 0.72);
+  gap: 3px;
+  padding: 11px 22px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 228, 160, 0.74);
   background: linear-gradient(
     135deg,
-    rgba(16, 30, 62, 0.68) 0%,
-    rgba(28, 42, 78, 0.56) 50%,
-    rgba(20, 26, 54, 0.74) 100%
+    rgba(22, 38, 74, 0.78) 0%,
+    rgba(36, 52, 92, 0.68) 50%,
+    rgba(22, 30, 62, 0.84) 100%
   );
   color: #fff8e6;
   font-family: var(--font-ui);
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-indent: 0.16em;
   white-space: nowrap;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   box-shadow:
-    0 12px 32px rgba(4, 10, 26, 0.56),
-    0 0 28px rgba(255, 214, 126, 0.34),
-    0 0 52px rgba(114, 206, 255, 0.18),
+    0 10px 26px rgba(4, 10, 26, 0.48),
+    0 0 24px rgba(255, 214, 126, 0.32),
     inset 0 1px 0 rgba(255, 248, 224, 0.45);
   cursor: pointer;
   touch-action: manipulation;
@@ -990,6 +993,37 @@ body {
     border-color 200ms ease,
     background 200ms ease,
     box-shadow 220ms ease;
+}
+
+.nebula-enter-line-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  color: #fff9ea;
+}
+
+.nebula-enter-line-sub {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  text-indent: 0.26em;
+  color: #ffe29e;
+  opacity: 0.94;
+}
+
+.nebula-camera-note {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+  color: rgba(214, 232, 255, 0.74);
+  letter-spacing: 0.02em;
 }
 
 .nebula-enter-btn::after {
@@ -1009,11 +1043,11 @@ body {
   pointer-events: none;
 }
 
-.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-enter-btn {
+.app-shell[data-entered='true'][data-nebula-prompt='open'] .nebula-enter-btn {
   animation: nebulaBtnPulse 2.4s ease-in-out infinite;
 }
 
-.app-shell[data-entered='true'][data-phase='singularity_ready'] .nebula-enter-btn::after {
+.app-shell[data-entered='true'][data-nebula-prompt='open'] .nebula-enter-btn::after {
   animation: giftButtonShimmer 3.0s ease-in-out 0.4s infinite;
 }
 
@@ -1138,6 +1172,10 @@ body {
   height: 36px;
   padding: 0;
   justify-content: center;
+}
+
+.pill-btn.nebula-exit-btn[hidden] {
+  display: none;
 }
 
 .pill-icon {
@@ -1450,7 +1488,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   pointer-events: none;
   opacity: 1;
   visibility: visible;
@@ -1458,6 +1496,25 @@ body {
     opacity 420ms ease 120ms,
     visibility 420ms ease 120ms,
     transform 460ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
+}
+
+.stage-gesture-hint {
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(10, 18, 36, 0.36);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(242, 247, 255, 0.84);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  line-height: 1.35;
+  text-align: center;
+  text-shadow: 0 1px 6px rgba(4, 10, 24, 0.72);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .slider-shell {
@@ -1707,19 +1764,38 @@ body {
     gap: 6px;
   }
 
-  .nebula-corner-controls {
-    top: max(10px, env(safe-area-inset-top));
-    left: max(10px, env(safe-area-inset-left));
+  .nebula-entry-slot {
+    bottom: max(20px, calc(env(safe-area-inset-bottom) + 14px));
+    width: min(320px, calc(100vw - 24px));
   }
 
-  .nebula-entry-slot {
-    bottom: max(42px, calc(env(safe-area-inset-bottom) + 34px));
+  .nebula-prompt-card {
+    padding: 12px 14px 11px;
+    border-radius: 20px;
+    gap: 8px;
   }
 
   .nebula-enter-btn {
-    height: 46px;
-    padding: 0 26px;
-    font-size: 15px;
+    padding: 10px 18px;
+    border-radius: 14px;
+  }
+
+  .nebula-enter-line-primary {
+    font-size: 15.5px;
+  }
+
+  .nebula-enter-line-sub {
+    font-size: 12.5px;
+  }
+
+  .nebula-camera-note {
+    font-size: 10.5px;
+  }
+
+  .stage-gesture-hint {
+    font-size: 11px;
+    padding: 3px 10px;
+    letter-spacing: 0.06em;
   }
 
   .gesture-cam-panel {

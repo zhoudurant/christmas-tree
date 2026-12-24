@@ -102,6 +102,8 @@ export interface PhysicsConfig {
   readonly litCompleteBeat: number;
   /** Total shake energy units required after full illumination to collapse the scene into the central singularity. */
   readonly nebulaGatherEnergy: number;
+  /** Duration (seconds) of the automatic in-place particle dissolve + vortex gather into singularity. */
+  readonly nebulaGatherDurationSec: number;
   /** Duration (seconds) of the supernova bloom from singularity core into the 26,000-particle Christmas tree. */
   readonly nebulaBloomDurationSec: number;
   /** Spring stiffness (rad/s^2 equivalent) for tree elastic sway. */
@@ -142,6 +144,7 @@ export interface TreeSimulationState {
   readonly nebulaGatherEnergy: number; // 0..nebulaGatherEnergy
   readonly nebulaGatherProgress: number; // 0 (full realistic scene) .. 1 (collapsed into center singularity)
   readonly nebulaBloomProgress: number; // 0 (pre-bloom) .. 1 (fully settled 26,000-particle tree)
+  readonly nebulaAutoTransition: boolean; // true while auto-dissolving/gathering straight into nebula bloom
   readonly snowPatches: readonly SnowPatchState[];
   readonly shakeActivity: number; // smoothed 0..1 for subtle glow/audio modulation
   readonly elapsedTime: number; // seconds, for breathing glow & star twinkle
