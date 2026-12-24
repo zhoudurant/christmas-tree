@@ -41,7 +41,7 @@ export function parseInspectionUrlParams(search: string): ParsedSceneParams {
       ? rawFocus
       : null;
 
-  const treeMode: TreeSourceMode = params.get('tree') === 'procedural' ? 'procedural' : 'glb';
+  const treeMode: TreeSourceMode = params.get('tree') === 'glb' ? 'glb' : 'procedural';
   const rawFoliage = params.get('foliage');
   const foliageVariant: ProceduralFoliageVariant =
     rawFoliage === 'a1' || rawFoliage === 'a2' || rawFoliage === 'a3' ? rawFoliage : 'a2';
@@ -49,7 +49,7 @@ export function parseInspectionUrlParams(search: string): ParsedSceneParams {
   const baroqueVariant: ProceduralBaroqueVariant =
     rawBaroque === 'hybrid' || rawBaroque === 'b1' || rawBaroque === 'b2' ? rawBaroque : 'hybrid';
   const archBearMode: ArchBearSourceMode =
-    params.get('archBear') === 'blender' ? 'blender' : 'original';
+    params.get('archBear') === 'original' ? 'original' : 'blender';
 
   return {
     tierOverride,

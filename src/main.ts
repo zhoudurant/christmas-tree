@@ -29,7 +29,9 @@ import {
   parseInspectionUrlParams,
   resolveLoadingPlan,
   resolveContextRestoredOutcome,
+  type ArchBearSourceMode,
   type LoadingOverlayState,
+  type TreeSourceMode,
 } from './ui/overlayLifecycle';
 import { TactileSliderControl } from './ui/sliderControl';
 
@@ -54,17 +56,23 @@ function withModelHash(relModelPath: string): string {
   return hash ? `./models/${relModelPath}?v=${hash}` : `./models/${relModelPath}`;
 }
 
-function getDesktopHdSignature(): string {
+function getDesktopHdSignature(
+  treeMode: TreeSourceMode,
+  archBearMode: ArchBearSourceMode,
+): string {
   const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
+  const archBearFile = archBearMode === 'blender' ? 'arch-bear-blender.glb' : 'arch-bear.glb';
+  const treeKey = treeMode === 'procedural' ? 'happy-christmas-text.glb' : 'happy-christmas.glb';
   return [
-    hashes['happy-christmas.glb'] ?? '',
-    hashes['arch-bear.glb'] ?? '',
+    treeMode,
+    hashes[treeKey] ?? '',
+    hashes[archBearFile] ?? '',
     hashes['giant-bear.glb'] ?? '',
   ].join(':');
 }
 
 function readCachedDesktopHdReady(expectedSig: string): boolean {
-  if (!expectedSig || expectedSig === '::') return false;
+  if (!expectedSig || expectedSig.endsWith(':::')) return false;
   try {
     return window.localStorage.getItem(HD_CACHE_STORAGE_KEY) === expectedSig;
   } catch {
@@ -73,7 +81,7 @@ function readCachedDesktopHdReady(expectedSig: string): boolean {
 }
 
 function markDesktopHdCached(sig: string): void {
-  if (!sig || sig === '::') return;
+  if (!sig || sig.endsWith(':::')) return;
   try {
     window.localStorage.setItem(HD_CACHE_STORAGE_KEY, sig);
   } catch {
@@ -112,7 +120,7 @@ async function bootstrap(): Promise<void> {
     typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory === 'number'
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
       : null;
-  const desktopHdSig = getDesktopHdSignature();
+  const desktopHdSig = getDesktopHdSignature(parsedParams.treeMode, parsedParams.archBearMode);
   const hasCachedDesktopHd = readCachedDesktopHdReady(desktopHdSig);
   let loadingPlan = resolveLoadingPlan({
     tierOverride: parsedParams.tierOverride,

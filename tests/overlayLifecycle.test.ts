@@ -8,26 +8,26 @@ import {
 } from '../src/ui/overlayLifecycle';
 
 describe('URL inspection parameter validation', () => {
-  it('ignores empty or invalid angle/focus params instead of skipping the gift overlay', () => {
+  it('defaults homepage to procedural baroque tree + Blender rigged arch bear while ignoring invalid angle/focus params', () => {
     expect(parseInspectionUrlParams('')).toEqual({
       tierOverride: null,
       angleDeg: null,
       focusPreset: null,
       skipEntryOverlay: false,
-      treeMode: 'glb',
+      treeMode: 'procedural',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
-      archBearMode: 'original',
+      archBearMode: 'blender',
     });
     expect(parseInspectionUrlParams('?angle=&focus=unknown&tier=invalid')).toEqual({
       tierOverride: null,
       angleDeg: null,
       focusPreset: null,
       skipEntryOverlay: false,
-      treeMode: 'glb',
+      treeMode: 'procedural',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
-      archBearMode: 'original',
+      archBearMode: 'blender',
     });
     expect(parseInspectionUrlParams('?angle=NaN')).toMatchObject({
       angleDeg: null,
@@ -35,16 +35,16 @@ describe('URL inspection parameter validation', () => {
     });
   });
 
-  it('accepts valid finite angle, whitelisted focus presets, and explicit tier overrides', () => {
+  it('accepts valid finite angle, whitelisted focus presets, explicit tier overrides, and legacy GLB/original fallbacks', () => {
     expect(parseInspectionUrlParams('?angle=35&tier=mobile')).toEqual({
       tierOverride: 'mobile',
       angleDeg: 35,
       focusPreset: null,
       skipEntryOverlay: true,
-      treeMode: 'glb',
+      treeMode: 'procedural',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
-      archBearMode: 'original',
+      archBearMode: 'blender',
     });
     expect(
       parseInspectionUrlParams(
@@ -60,8 +60,8 @@ describe('URL inspection parameter validation', () => {
       baroqueVariant: 'b2',
       archBearMode: 'blender',
     });
-    expect(parseInspectionUrlParams('?tree=procedural')).toMatchObject({
-      treeMode: 'procedural',
+    expect(parseInspectionUrlParams('?tree=glb&archBear=original')).toMatchObject({
+      treeMode: 'glb',
       foliageVariant: 'a2',
       baroqueVariant: 'hybrid',
       archBearMode: 'original',
