@@ -1071,6 +1071,14 @@ export class HolidaySoundEngine {
             void this.decodeAndStartBgm(ctx);
           }
           this.syncBgmGain();
+        } else if (
+          ctx.state === 'suspended' &&
+          !this.muted &&
+          !this.pageHidden &&
+          this.bgmFadeState.bgmHasFadedInOnce
+        ) {
+          // Recover automatically after iOS system interruptions (e.g. camera permission prompt)
+          void ctx.resume().catch(() => {});
         }
         this.notifyStateChange();
       });

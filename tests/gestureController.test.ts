@@ -5,6 +5,7 @@ import {
 } from '../src/gesture/cameraGestureService';
 import {
   classifyHandLandmarks,
+  computeGestureOrbitDelta,
   GestureController,
   GestureZoomTracker,
   type HandLandmarkPoint,
@@ -427,16 +428,51 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
     const validArchive = new Uint8Array(120_000);
     validArchive[0] = 0x50; // 'P'
     validArchive[1] = 0x4b; // 'K'
+    validArchive[2] = 0x03;
+    validArchive[3] = 0x04;
     expect(isValidTaskArchiveBuffer(validArchive)).toBe(true);
+
+    // Real MediaPipe zipaligned .task files begin with 00 00 PK\x03\x04
+    const zipalignedTask = new Uint8Array(120_000);
+    zipalignedTask[0] = 0x00;
+    zipalignedTask[1] = 0x00;
+    zipalignedTask[2] = 0x50;
+    zipalignedTask[3] = 0x4b;
+    zipalignedTask[4] = 0x03;
+    zipalignedTask[5] = 0x04;
+    expect(isValidTaskArchiveBuffer(zipalignedTask)).toBe(true);
 
     const truncated = new Uint8Array(1024);
     truncated[0] = 0x50;
     truncated[1] = 0x4b;
+    truncated[2] = 0x03;
+    truncated[3] = 0x04;
     expect(isValidTaskArchiveBuffer(truncated)).toBe(false);
 
     const corrupt = new Uint8Array(120_000);
     corrupt[0] = 0x1f;
     corrupt[1] = 0x8b;
     expect(isValidTaskArchiveBuffer(corrupt)).toBe(false);
+  });
+
+  it('rotates the 3D nebula sculpture in the same horizontal direction as user hand motion (hand right -> negative camera azimuth)', () => {
+    // Hand moves right (dx > 0) -> camera orbits left (deltaAzimuthRad < 0) so front of sculpture turns right
+    const rightMove = computeGestureOrbitDelta(0.05, 0);
+    expect(rightMove.deltaAzimuthRad).toBeLessThan(0);
+    expect(rightMove.deltaElevationRad).toBe(0);
+
+    // Hand moves left (dx < 0) -> camera orbits right (deltaAzimuthRad > 0) so front of sculpture turns left
+    const leftMove = computeGestureOrbitDelta(-0.05, 0);
+    expect(leftMove.deltaAzimuthRad).toBeGreaterThan(0);
+
+    // Micro-jitter within deadzone and sudden tracking teleport spikes are ignored
+    expect(computeGestureOrbitDelta(0.001, 0.001)).toEqual({
+      deltaAzimuthRad: 0,
+      deltaElevationRad: 0,
+    });
+    expect(computeGestureOrbitDelta(0.45, -0.45)).toEqual({
+      deltaAzimuthRad: 0,
+      deltaElevationRad: 0,
+    });
   });
 });

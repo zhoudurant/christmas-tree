@@ -184,19 +184,42 @@ export function createPlazaSnowTexture(): {
 }
 
 /**
- * Generates a soft glowing circular particle sprite for stars, warm bokeh, and golden stardust.
+ * Generates a pure-math monochrome RGBA DataTexture for stars, warm bokeh, and the tree-top star halo.
+ * Avoids 2D Canvas radial gradients entirely so iOS Safari / WeChat WKWebView canvas noise/dithering
+ * can never produce rainbow RGB speckles under AdditiveBlending + HDR Bloom, and feathers cleanly
+ * to exact zero before the quad edge (zero visible circular disc boundary).
  */
-export function createSoftParticleSprite(): THREE.CanvasTexture {
+export function createSoftParticleSprite(): THREE.DataTexture {
   const size = 128;
-  const { canvas, ctx } = createCanvas(size, size);
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.5);
-  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.85)');
-  grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.22)');
-  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  return finalizeTexture(canvas, true);
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+
+  for (let y = 0; y < size; y++) {
+    const ny = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const nx = (x - half) / half;
+      const r2 = nx * nx + ny * ny;
+      let alpha = 0;
+      if (r2 < 1) {
+        const edge = 1 - r2;
+        alpha = Math.exp(-r2 * 3.8) * edge * edge;
+      }
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**

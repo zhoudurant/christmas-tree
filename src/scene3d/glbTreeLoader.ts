@@ -62,23 +62,36 @@ export function createContactAoTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createGroundBounceTexture(): THREE.CanvasTexture {
+export function createGroundBounceTexture(): THREE.DataTexture {
+  // Pure-math warm radial light-bounce DataTexture (immune to iOS 2D canvas gradient noise)
   const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
-    grad.addColorStop(0.0, 'rgba(255, 206, 126, 0.72)');
-    grad.addColorStop(0.32, 'rgba(255, 184, 96, 0.42)');
-    grad.addColorStop(0.64, 'rgba(244, 158, 74, 0.14)');
-    grad.addColorStop(1.0, 'rgba(244, 158, 74, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    const ny = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const nx = (x - half) / half;
+      const r2 = nx * nx + ny * ny;
+      let a = 0;
+      if (r2 < 1) {
+        const edge = 1 - r2;
+        a = 0.72 * Math.exp(-r2 * 2.8) * edge * edge;
+      }
+      const r = Math.min(1, Math.sqrt(r2));
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(255 - r * 11);
+      data[idx + 1] = Math.round(206 - r * 48);
+      data[idx + 2] = Math.round(126 - r * 52);
+      data[idx + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+    }
   }
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -754,6 +767,9 @@ function disposeObject3DResources(rootObj: THREE.Object3D): void {
 
   rootObj.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      (obj as THREE.SkinnedMesh).skeleton?.dispose();
+    }
     if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
       disposedGeometries.add(obj.geometry);
       obj.geometry.dispose();

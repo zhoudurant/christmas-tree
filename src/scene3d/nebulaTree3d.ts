@@ -497,63 +497,74 @@ export function buildNebulaParticleAttributes(
   };
 }
 
-function createRadialGlowTexture(
-  size: number,
-  stops: ReadonlyArray<readonly [number, string]>,
-): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const g = c.getContext('2d');
-  if (g) {
-    const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    for (const [offset, color] of stops) {
-      grd.addColorStop(offset, color);
+function createRadialGlowTexture(size: number): THREE.DataTexture {
+  // Pure-math warm radial aura DataTexture (immune to iOS WebKit 2D canvas gradient noise)
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    const ny = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const nx = (x - half) / half;
+      const r2 = nx * nx + ny * ny;
+      let a = 0;
+      if (r2 < 1) {
+        const edge = 1 - r2;
+        a = Math.exp(-r2 * 4.5) * edge * edge;
+      }
+      const r = Math.min(1, Math.sqrt(r2));
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = Math.round(250 - r * 38);
+      data[idx + 2] = Math.round(236 - r * 86);
+      data[idx + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
     }
-    g.fillStyle = grd;
-    g.fillRect(0, 0, size, size);
   }
-  const tex = new THREE.CanvasTexture(c);
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
   return tex;
 }
 
-function createStarFlareTexture(): THREE.CanvasTexture {
-  const S = 256;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d');
-  if (g) {
-    const cx = S / 2;
-    const grd = g.createRadialGradient(cx, cx, 0, cx, cx, cx * 0.86);
-    grd.addColorStop(0, 'rgba(255,255,255,0.92)');
-    grd.addColorStop(0.14, 'rgba(255,244,214,0.58)');
-    grd.addColorStop(0.36, 'rgba(255,212,148,0.16)');
-    grd.addColorStop(0.68, 'rgba(255,190,120,0.03)');
-    grd.addColorStop(1, 'rgba(255,180,110,0)');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, S, S);
-    g.globalCompositeOperation = 'lighter';
-    g.translate(cx, cx);
-    for (let i = 0; i < 4; i++) {
-      g.rotate(Math.PI / 2);
-      const lg = g.createLinearGradient(0, 0, cx * 0.84, 0);
-      lg.addColorStop(0, 'rgba(255,250,235,0.52)');
-      lg.addColorStop(0.38, 'rgba(255,230,190,0.09)');
-      lg.addColorStop(1, 'rgba(255,220,170,0)');
-      g.fillStyle = lg;
-      g.beginPath();
-      g.moveTo(0, -S * 0.018);
-      g.lineTo(cx * 0.84, -S * 0.004);
-      g.lineTo(cx * 0.84, S * 0.004);
-      g.lineTo(0, S * 0.018);
-      g.closePath();
-      g.fill();
+function createStarFlareTexture(): THREE.DataTexture {
+  // Pure-math 4-ray star flare + soft warm halo DataTexture (zero 2D canvas noise on iOS)
+  const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    const ny = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const nx = (x - half) / half;
+      const r2 = nx * nx + ny * ny;
+      let halo = 0;
+      let rays = 0;
+      if (r2 < 1) {
+        const edge = 1 - r2;
+        halo = 0.88 * Math.exp(-r2 * 6.5) * edge * edge;
+        const r = Math.sqrt(r2);
+        const rayFalloff = Math.max(0, 1 - r / 0.86);
+        const hRay = Math.exp(-Math.pow(ny * 28, 2)) * rayFalloff * rayFalloff;
+        const vRay = Math.exp(-Math.pow(nx * 28, 2)) * rayFalloff * rayFalloff;
+        rays = 0.52 * (hRay + vRay) * edge;
+      }
+      const a = Math.max(0, Math.min(1, halo + rays));
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 244;
+      data[idx + 2] = 212;
+      data[idx + 3] = Math.round(a * 255);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -904,8 +915,8 @@ export class NebulaChristmasTree3D {
   private readonly singularityRingOuterMesh: THREE.Mesh;
   private readonly singularityRingOuterMat: THREE.MeshBasicMaterial;
 
-  private readonly glowTex: THREE.CanvasTexture;
-  private readonly flareTex: THREE.CanvasTexture;
+  private readonly glowTex: THREE.Texture;
+  private readonly flareTex: THREE.Texture;
 
   private readonly uniforms: {
     uTime: { value: number };
@@ -998,14 +1009,8 @@ export class NebulaChristmasTree3D {
     this.points.renderOrder = 2;
     this.group.add(this.points);
 
-    // Procedural additive textures (smooth cubic falloff so glow never shows a hard circular boundary)
-    this.glowTex = createRadialGlowTexture(128, [
-      [0, 'rgba(255,255,255,0.95)'],
-      [0.24, 'rgba(255,238,200,0.42)'],
-      [0.54, 'rgba(255,212,150,0.10)'],
-      [0.84, 'rgba(255,200,140,0.0)'],
-      [1, 'rgba(255,200,140,0.0)'],
-    ]);
+    // Pure-math additive textures (smooth Gaussian falloff, immune to iOS 2D canvas gradient noise)
+    this.glowTex = createRadialGlowTexture(128);
     this.flareTex = createStarFlareTexture();
 
     // 1. Subtle crowning star flare behind pure-particle 5-point star

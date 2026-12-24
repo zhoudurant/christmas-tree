@@ -200,7 +200,7 @@ function computeViewportPointScale(): number {
 export class ParticleSystem3D {
   public readonly group = new THREE.Group();
 
-  private readonly spriteTex: THREE.CanvasTexture;
+  private readonly spriteTex: THREE.Texture;
   private readonly snowAtlasTex: THREE.CanvasTexture;
   private readonly snowMistTex: THREE.CanvasTexture;
 

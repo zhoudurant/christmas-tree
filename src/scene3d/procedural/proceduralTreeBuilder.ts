@@ -68,6 +68,9 @@ function disposeObject3D(rootObj: THREE.Object3D): void {
   const texs = new Set<THREE.Texture>();
   rootObj.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      (obj as THREE.SkinnedMesh).skeleton?.dispose();
+    }
     if (obj.geometry && !geos.has(obj.geometry)) {
       geos.add(obj.geometry);
       obj.geometry.dispose();
@@ -657,7 +660,7 @@ export async function loadProceduralChristmasTreeAssembly(
 
   starHaloGroup.add(new THREE.Mesh(starCoreGeo, starCoreMat));
   const starSprite = new THREE.Sprite(starSpriteMat);
-  starSprite.scale.setScalar(1.38);
+  starSprite.scale.setScalar(1.62);
   starHaloGroup.add(starSprite);
   if (mergedRaysGeo) {
     starHaloGroup.add(new THREE.Mesh(mergedRaysGeo, rayMat));

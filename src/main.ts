@@ -13,6 +13,7 @@ import {
   type CameraGestureStatus,
 } from './gesture/cameraGestureService';
 import {
+  computeGestureOrbitDelta,
   GESTURE_LABELS_ZH,
   GestureZoomTracker,
   type GestureOutput,
@@ -313,7 +314,7 @@ async function bootstrap(): Promise<void> {
         } else {
           clearContextLostTimer();
           const outcome = resolveContextRestoredOutcome({
-            stateBeforeLoss: stateBeforeContextLoss,
+            stateBeforeLoss: loadingState === 'error' ? 'error' : stateBeforeContextLoss,
             isModelReady,
             hasEntered,
             skipEntryOverlay,
@@ -327,6 +328,12 @@ async function bootstrap(): Promise<void> {
               appShell.dataset.entered = 'true';
             }
             hideLoadingOverlay();
+            if (state.phase === 'lit_complete' && hasEntered) {
+              tryOpenNebulaPrompt();
+              if (nebulaPromptOpen && !isAwaitingCameraForNebula) {
+                nebulaEnterBtn.disabled = false;
+              }
+            }
           } else {
             if (outcome.fillWrapComplete) {
               giftWrapState = {
@@ -759,7 +766,17 @@ async function bootstrap(): Promise<void> {
     isAwaitingCameraForNebula = false;
     nebulaEnterBtn.classList.remove('is-authorizing');
 
-    if (state.phase !== 'lit_complete' || !hasEntered || isContextLost) return;
+    // Re-unlock audio cleanly after iOS Safari / WeChat native camera permission dialog interruption
+    sound.unlock();
+    syncMuteButton();
+
+    if (state.phase !== 'lit_complete' || !hasEntered || isContextLost) {
+      if (cameraReady) {
+        gestureService.stop();
+      }
+      nebulaEnterBtn.disabled = !nebulaPromptOpen;
+      return;
+    }
 
     if (triggerNebulaAction({ kind: 'enter_nebula', source: 'button' })) {
       if (cameraReady) {
@@ -801,7 +818,16 @@ async function bootstrap(): Promise<void> {
     }
     gestureCamPanel.dataset.status = status;
     const panelVisible = status === 'running';
+    if (
+      !panelVisible &&
+      document.activeElement instanceof HTMLElement &&
+      gestureCamPanel.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
     gestureCamPanel.setAttribute('aria-hidden', String(!panelVisible));
+    gestureCloseBtn.disabled = !panelVisible;
+    gestureCloseBtn.tabIndex = panelVisible ? 0 : -1;
     if (status === 'idle' || status === 'error') {
       lastGestureHandCx = null;
       lastGestureHandCy = null;
@@ -850,14 +876,14 @@ async function bootstrap(): Promise<void> {
       const nx = out.label === 'point' ? out.tipX : out.cx;
       const ny = out.label === 'point' ? out.tipY : out.cy;
 
-      // Smooth 2-axis hand motion rotates the 3D sculpture 360° horizontally & gently tilts elevation
+      // Smooth 2-axis hand motion rotates the 3D sculpture 360° following the hand 1:1
       if (lastGestureHandCx !== null && lastGestureHandCy !== null) {
-        const dx = nx - lastGestureHandCx;
-        const dy = ny - lastGestureHandCy;
-        const moveAz = Math.abs(dx) > 0.002 && Math.abs(dx) < 0.28 ? dx * 5.2 : 0;
-        const moveEl = Math.abs(dy) > 0.0025 && Math.abs(dy) < 0.25 ? dy * 2.2 : 0;
-        if (moveAz !== 0 || moveEl !== 0) {
-          stage.nudgeNebulaOrbitFromGesture(moveAz, moveEl);
+        const { deltaAzimuthRad, deltaElevationRad } = computeGestureOrbitDelta(
+          nx - lastGestureHandCx,
+          ny - lastGestureHandCy,
+        );
+        if (deltaAzimuthRad !== 0 || deltaElevationRad !== 0) {
+          stage.nudgeNebulaOrbitFromGesture(deltaAzimuthRad, deltaElevationRad);
         }
       }
       lastGestureHandCx = nx;
@@ -1061,6 +1087,11 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  window.addEventListener('pagehide', () => {
+    sound.setPageHidden(true);
+    gestureService.stop();
+  });
+
   startLoop();
 
   const buildTierAssets = (tier: 'desktop' | 'mobile') => {
@@ -1092,7 +1123,11 @@ async function bootstrap(): Promise<void> {
         .upgradeModelSeamlessly(
           buildTierAssets('desktop'),
           () => state,
-          () => state.shakeActivity > 0.15,
+          () =>
+            state.shakeActivity > 0.15 ||
+            state.phase === 'gathering_nebula' ||
+            state.phase === 'nebula_blooming' ||
+            state.phase === 'nebula_active',
           proceduralOptions,
         )
         .then((upgraded) => {

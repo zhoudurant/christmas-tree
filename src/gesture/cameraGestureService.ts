@@ -38,8 +38,31 @@ function withMediaPipeHash(relPath: string): string {
 }
 
 export function isValidTaskArchiveBuffer(bytes: Uint8Array): boolean {
-  // MediaPipe .task bundles are ZIP archives starting with 'PK' (0x50 0x4B)
-  return bytes.byteLength > 100_000 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+  // MediaPipe .task bundles are zipaligned ZIP archives (often starting with 00 00 PK\x03\x04)
+  if (bytes.byteLength <= 100_000) return false;
+  const headerScanLimit = Math.min(16, bytes.byteLength - 4);
+  for (let i = 0; i <= headerScanLimit; i++) {
+    if (
+      bytes[i] === 0x50 &&
+      bytes[i + 1] === 0x4b &&
+      bytes[i + 2] === 0x03 &&
+      bytes[i + 3] === 0x04
+    ) {
+      return true;
+    }
+  }
+  const tailStart = Math.max(0, bytes.byteLength - 32);
+  for (let i = bytes.byteLength - 4; i >= tailStart; i--) {
+    if (
+      bytes[i] === 0x50 &&
+      bytes[i + 1] === 0x4b &&
+      bytes[i + 2] === 0x05 &&
+      bytes[i + 3] === 0x06
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolvePreferredDelegates(isMobile: boolean): ReadonlyArray<'GPU' | 'CPU'> {
@@ -103,6 +126,11 @@ async function loadModelTaskBuffer(): Promise<Uint8Array> {
   if (canDecompressGzip) {
     try {
       const gzBuf = await fetchCachedMediaPipeBytes(withMediaPipeHash(MEDIAPIPE_MODEL_GZ_REL));
+      const directBytes = new Uint8Array(gzBuf);
+      // Some servers/proxies auto-set Content-Encoding: gzip on .gz files so fetch() already gunzips it
+      if (isValidTaskArchiveBuffer(directBytes)) {
+        return directBytes;
+      }
       const ds = new DecompressionStream('gzip');
       const decompressed = await new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
       const bytes = new Uint8Array(decompressed);
@@ -152,6 +180,7 @@ export class CameraGestureService {
   private modelInitPromise: Promise<HandLandmarkerLike> | null = null;
   private readonly isMobilePlatform: boolean;
   private stream: MediaStream | null = null;
+  private streamLifecycleAbort: AbortController | null = null;
   private status: CameraGestureStatus = 'idle';
   private rafId: number | null = null;
   private lastDetectMs = 0;
@@ -351,10 +380,11 @@ export class CameraGestureService {
     this.videoEl.srcObject = stream;
     this.videoEl.playsInline = true;
     this.videoEl.muted = true;
+    this.bindStreamLifecycleGuards(stream);
     try {
       await this.videoEl.play();
     } catch {
-      // Some browsers resolve play once metadata arrives
+      // loadedmetadata listener in bindStreamLifecycleGuards retries play() cleanly on iOS/WeChat
     }
 
     if (token !== this.startToken) {
@@ -435,7 +465,51 @@ export class CameraGestureService {
     this.modelInitPromise = null;
   }
 
+  private bindStreamLifecycleGuards(stream: MediaStream): void {
+    this.streamLifecycleAbort?.abort();
+    const ac = new AbortController();
+    this.streamLifecycleAbort = ac;
+    const { signal } = ac;
+
+    this.videoEl.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (this.stream === stream && this.videoEl.paused) {
+          void this.videoEl.play().catch(() => {});
+        }
+      },
+      { signal },
+    );
+
+    const handleTrackEnded = (): void => {
+      if (this.stream === stream && (this.status === 'running' || this.status === 'loading')) {
+        this.stop();
+      }
+    };
+    for (const track of stream.getVideoTracks()) {
+      track.addEventListener('ended', handleTrackEnded, { signal });
+    }
+
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden || this.stream !== stream) return;
+        const tracks = stream.getVideoTracks();
+        if (tracks.length === 0 || tracks.every((t) => t.readyState === 'ended')) {
+          this.stop();
+          return;
+        }
+        if (this.videoEl.paused) {
+          void this.videoEl.play().catch(() => {});
+        }
+      },
+      { signal },
+    );
+  }
+
   private stopStreamOnly(): void {
+    this.streamLifecycleAbort?.abort();
+    this.streamLifecycleAbort = null;
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());
       this.stream = null;

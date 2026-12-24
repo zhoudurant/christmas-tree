@@ -287,7 +287,7 @@ export class ChristmasTree3DStage {
       alpha: false,
     });
     this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
@@ -372,7 +372,7 @@ export class ChristmasTree3DStage {
     this.keyDirLight = new THREE.DirectionalLight('#d8e8ff', 1.12);
     this.keyDirLight.position.set(6.5, 12.5, 8.5);
     this.keyDirLight.castShadow = true;
-    const shadowSize = isMobile ? 512 : 1024;
+    const shadowSize = this.isMobileDevice ? 512 : 1024;
     this.keyDirLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.keyDirLight.shadow.camera.near = 2;
     this.keyDirLight.shadow.camera.far = 30;
@@ -730,6 +730,10 @@ export class ChristmasTree3DStage {
     this.syncAssemblyVisualState(hdAssembly, liveState);
 
     const oldAssembly = this.assembly;
+    if (oldAssembly) {
+      hdAssembly.root.visible = oldAssembly.root.visible;
+      hdAssembly.uniforms.uDissolve.value = oldAssembly.uniforms.uDissolve.value;
+    }
     this.scene.add(hdAssembly.root);
     if (oldAssembly) {
       this.scene.remove(oldAssembly.root);
@@ -1000,7 +1004,7 @@ export class ChristmasTree3DStage {
       const meshOpacity = star * 0.62 * twinkleStar;
       a.starCoreMat.opacity = meshOpacity;
       a.starRayMat.opacity = meshOpacity;
-      a.starSpriteMat.opacity = star * 0.78 * twinkleStar;
+      a.starSpriteMat.opacity = star * 0.68 * twinkleStar;
     }
   }
 

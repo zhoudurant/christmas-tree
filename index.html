@@ -386,7 +386,15 @@
         aria-hidden="true"
       >
         <div class="gesture-cam-frame">
-          <video id="gestureVideo" class="gesture-cam-video" autoplay muted playsinline></video>
+          <video
+            id="gestureVideo"
+            class="gesture-cam-video"
+            autoplay
+            muted
+            playsinline
+            webkit-playsinline="true"
+            x5-playsinline="true"
+          ></video>
           <canvas id="gestureCanvas" class="gesture-cam-canvas" width="240" height="180"></canvas>
           <button
             id="gestureCloseBtn"
@@ -394,6 +402,8 @@
             type="button"
             aria-label="关闭摄像头手势识别"
             title="关闭摄像头"
+            tabindex="-1"
+            disabled
           >×</button>
         </div>
         <div class="gesture-cam-badge" id="gestureBadge">等待手势…</div>

@@ -618,6 +618,24 @@ export class GestureController {
   }
 }
 
+export interface GestureOrbitDelta {
+  readonly deltaAzimuthRad: number;
+  readonly deltaElevationRad: number;
+}
+
+/**
+ * Maps mirrored hand translation deltas (`dx > 0` = user moved hand right, `dy > 0` = hand down)
+ * to camera orbit deltas so the 3D nebula sculpture follows the user's hand naturally 1:1
+ * (hand moves right -> camera azimuth decreases -> sculpture front rotates right).
+ */
+export function computeGestureOrbitDelta(dx: number, dy: number): GestureOrbitDelta {
+  const deltaAzimuthRad =
+    Number.isFinite(dx) && Math.abs(dx) > 0.002 && Math.abs(dx) < 0.28 ? -dx * 5.2 : 0;
+  const deltaElevationRad =
+    Number.isFinite(dy) && Math.abs(dy) > 0.0025 && Math.abs(dy) < 0.25 ? dy * 2.2 : 0;
+  return { deltaAzimuthRad, deltaElevationRad };
+}
+
 export interface GestureZoomOptions {
   /** Minimum valid normalized palm scale; readings below this reset tracking. */
   readonly minPalm?: number;

@@ -306,10 +306,10 @@ export function buildProceduralTreeOrnaments(
   });
   const baubleMat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
-    roughness: 0.10,
+    roughness: 0.12,
     metalness: 0.42,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.12,
     envMapIntensity: 1.45,
   });
   const garlandBulbMat = new THREE.MeshStandardMaterial({
