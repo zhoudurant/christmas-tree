@@ -99,7 +99,6 @@ async function bootstrap(): Promise<void> {
   const loadingRetryBtn = requireElement<HTMLButtonElement>('loadingRetryBtn');
   const sliderTrack = requireElement<HTMLElement>('sliderTrack');
   const sliderKnob = requireElement<HTMLElement>('sliderKnob');
-  const gestureBtn = requireElement<HTMLButtonElement>('gestureBtn');
   const gestureCamPanel = requireElement<HTMLElement>('gestureCamPanel');
   const gestureVideo = requireElement<HTMLVideoElement>('gestureVideo');
   const gestureCanvas = requireElement<HTMLCanvasElement>('gestureCanvas');
@@ -176,12 +175,13 @@ async function bootstrap(): Promise<void> {
     if (gesturePreloadTimerId !== null) {
       window.clearTimeout(gesturePreloadTimerId);
     }
-    // Brief defer after unwrap so gift opening stays 60fps, then initialize MediaPipe HandLandmarker in background
+    // Brief defer after unwrap so gift opening stays 60fps, then initialize MediaPipe HandLandmarker
+    // from the already-prefetched parallel buffers in the background.
     gesturePreloadTimerId = window.setTimeout(() => {
       gesturePreloadTimerId = null;
       if (isContextLost) return;
       startGestureModelPreload();
-    }, 800);
+    }, 250);
   }
 
   let hdUpgradeTimerId: number | null = null;
@@ -802,12 +802,6 @@ async function bootstrap(): Promise<void> {
     gestureCamPanel.dataset.status = status;
     const panelVisible = status === 'running';
     gestureCamPanel.setAttribute('aria-hidden', String(!panelVisible));
-    gestureBtn.setAttribute('aria-pressed', String(status === 'running'));
-    gestureBtn.classList.toggle('is-loading', status === 'loading');
-    gestureBtn.setAttribute(
-      'aria-label',
-      status === 'running' ? '手势识别已开启，点击关闭' : '开启摄像头手势识别',
-    );
     if (status === 'idle' || status === 'error') {
       lastGestureHandCx = null;
       lastGestureHandCy = null;
@@ -933,13 +927,6 @@ async function bootstrap(): Promise<void> {
   );
   appShell.dataset.gestureStatus = 'idle';
 
-  gestureBtn.addEventListener('click', () => {
-    if (!isModelReady || !hasEntered || isContextLost) return;
-    sound.unlock();
-    syncMuteButton();
-    void gestureService.toggle();
-  });
-
   gestureCloseBtn.addEventListener('click', () => {
     gestureService.stop();
   });
@@ -1013,6 +1000,11 @@ async function bootstrap(): Promise<void> {
       applyGiftWrapVisuals(giftWrapState);
       if (!skipEntryOverlay && evaluateGiftWrapChannels(giftWrapState).isWrapComplete) {
         showLoadingOverlay('ready');
+        // 3D models & BGM are 100% done; silently prefetch MediaPipe network bytes in parallel while
+        // the user admires and clicks "打开圣诞礼物" (zero WASM/WebGL compile work during gift wrap).
+        void gestureService.prefetchModelAssets().catch(() => {
+          // Will retry lazily inside startGestureModelPreload / start() if offline
+        });
         // Once ribbons & bow are settled and waiting for the user's click, silently pre-warm Bloom
         if (bloomPrewarmTimerId === null) {
           bloomPrewarmTimerId = window.setTimeout(() => {

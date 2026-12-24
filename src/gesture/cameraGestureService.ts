@@ -23,9 +23,106 @@ const HAND_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
   [0, 17],
 ];
 
-const MEDIAPIPE_WASM_BASE = './mediapipe/wasm';
-const MEDIAPIPE_MODEL_URL = './mediapipe/hand_landmarker.task';
+const MEDIAPIPE_CACHE_NAME = 'christmas-tree-mediapipe-v1';
+const MEDIAPIPE_WASM_JS_REL = 'wasm/vision_wasm_internal.js';
+const MEDIAPIPE_WASM_BIN_REL = 'wasm/vision_wasm_internal.wasm';
+const MEDIAPIPE_MODEL_REL = 'hand_landmarker.task';
+const MEDIAPIPE_MODEL_GZ_REL = 'hand_landmarker.task.gz';
 const DETECT_INTERVAL_MS = 48; // ~21 Hz keeps mobile thermals cool while feeling instant
+
+function withMediaPipeHash(relPath: string): string {
+  const hashes =
+    typeof __MEDIAPIPE_ASSET_HASHES__ === 'object' ? __MEDIAPIPE_ASSET_HASHES__ : {};
+  const hash = hashes[relPath];
+  return hash ? `./mediapipe/${relPath}?v=${hash}` : `./mediapipe/${relPath}`;
+}
+
+export function isValidTaskArchiveBuffer(bytes: Uint8Array): boolean {
+  // MediaPipe .task bundles are ZIP archives starting with 'PK' (0x50 0x4B)
+  return bytes.byteLength > 100_000 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+export function resolvePreferredDelegates(isMobile: boolean): ReadonlyArray<'GPU' | 'CPU'> {
+  // Mobile/iOS WebGL GPU delegate spawns a second WebGL context and compiles ~40 TFLite shaders
+  // (2-6s startup stall + GPU contention with Three.js). WASM SIMD CPU runs identical weights in <0.4s.
+  return isMobile ? ['CPU'] : ['GPU', 'CPU'];
+}
+
+function detectMobilePlatform(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  return (
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    /iPhone|iPad|iPod|Android|Mobile|MicroMessenger/i.test(navigator.userAgent)
+  );
+}
+
+async function fetchCachedMediaPipeBytes(url: string): Promise<ArrayBuffer> {
+  const canUseCache = typeof caches !== 'undefined' && typeof caches.open === 'function';
+  let cache: Cache | null = null;
+  if (canUseCache) {
+    try {
+      cache = await caches.open(MEDIAPIPE_CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        return await hit.arrayBuffer();
+      }
+    } catch {
+      cache = null;
+    }
+  }
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch MediaPipe asset (${res.status}): ${url}`);
+  }
+
+  if (cache) {
+    const toStore = res.clone();
+    const targetPath = new URL(url, window.location.href).pathname;
+    void cache
+      .put(url, toStore)
+      .then(async () => {
+        const keys = await cache!.keys();
+        for (const req of keys) {
+          const reqUrl = new URL(req.url);
+          if (reqUrl.pathname === targetPath && reqUrl.href !== new URL(url, window.location.href).href) {
+            await cache!.delete(req);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore storage quota or private-mode restrictions
+      });
+  }
+
+  return res.arrayBuffer();
+}
+
+async function loadModelTaskBuffer(): Promise<Uint8Array> {
+  const canDecompressGzip = typeof DecompressionStream === 'function';
+  if (canDecompressGzip) {
+    try {
+      const gzBuf = await fetchCachedMediaPipeBytes(withMediaPipeHash(MEDIAPIPE_MODEL_GZ_REL));
+      const ds = new DecompressionStream('gzip');
+      const decompressed = await new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+      const bytes = new Uint8Array(decompressed);
+      if (isValidTaskArchiveBuffer(bytes)) {
+        return bytes;
+      }
+    } catch {
+      // Fall through cleanly to raw .task fallback
+    }
+  }
+  const rawBuf = await fetchCachedMediaPipeBytes(withMediaPipeHash(MEDIAPIPE_MODEL_REL));
+  return new Uint8Array(rawBuf);
+}
+
+interface PrefetchedMediaPipeAssets {
+  readonly vision: typeof import('@mediapipe/tasks-vision');
+  readonly wasmLoaderPath: string;
+  readonly wasmBytes: ArrayBuffer;
+  readonly modelBytes: Uint8Array;
+}
 
 interface HandLandmarkerLike {
   detectForVideo(
@@ -51,7 +148,9 @@ export class CameraGestureService {
   private readonly controller = new GestureController();
 
   private landmarker: HandLandmarkerLike | null = null;
+  private prefetchedAssetsPromise: Promise<PrefetchedMediaPipeAssets> | null = null;
   private modelInitPromise: Promise<HandLandmarkerLike> | null = null;
+  private readonly isMobilePlatform: boolean;
   private stream: MediaStream | null = null;
   private status: CameraGestureStatus = 'idle';
   private rafId: number | null = null;
@@ -71,6 +170,7 @@ export class CameraGestureService {
     this.overlayCtx = overlayCanvas.getContext('2d');
     this.badgeEl = badgeEl;
     this.callbacks = callbacks;
+    this.isMobilePlatform = detectMobilePlatform();
   }
 
   public getStatus(): CameraGestureStatus {
@@ -93,6 +193,38 @@ export class CameraGestureService {
   }
 
   /**
+   * Pure-network parallel prefetch (JS bundle + WASM binary + gzip-compressed model + Cache Storage).
+   * Safe to invoke while the gift-box lid is waiting for user tap: zero WASM/WebGL compilation work,
+   * so the 60fps unwrap stays silky smooth while gaining several seconds of download head-start.
+   */
+  public prefetchModelAssets(): Promise<PrefetchedMediaPipeAssets> {
+    if (this.prefetchedAssetsPromise) return this.prefetchedAssetsPromise;
+
+    const wasmLoaderPath = withMediaPipeHash(MEDIAPIPE_WASM_JS_REL);
+    const wasmBinaryUrl = withMediaPipeHash(MEDIAPIPE_WASM_BIN_REL);
+
+    const pending = Promise.all([
+      import('@mediapipe/tasks-vision'),
+      fetchCachedMediaPipeBytes(wasmLoaderPath).catch(() => new ArrayBuffer(0)),
+      fetchCachedMediaPipeBytes(wasmBinaryUrl),
+      loadModelTaskBuffer(),
+    ]).then(([vision, _loaderWarm, wasmBytes, modelBytes]) => ({
+      vision,
+      wasmLoaderPath,
+      wasmBytes,
+      modelBytes,
+    }));
+
+    this.prefetchedAssetsPromise = pending.catch((err) => {
+      if (this.prefetchedAssetsPromise === pending) {
+        this.prefetchedAssetsPromise = null;
+      }
+      throw err;
+    });
+    return this.prefetchedAssetsPromise;
+  }
+
+  /**
    * Silently preloads and initializes the self-hosted MediaPipe WASM & HandLandmarker model
    * in the background (never prompts for camera permission until start() is called).
    * Resolves true once the model is ready for zero-wait gesture recognition.
@@ -109,11 +241,17 @@ export class CameraGestureService {
     if (this.modelInitPromise) return this.modelInitPromise;
 
     const pending = (async (): Promise<HandLandmarkerLike> => {
-      const vision = await import('@mediapipe/tasks-vision');
-      const fileset = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE);
+      const { vision, wasmLoaderPath, wasmBytes, modelBytes } = await this.prefetchModelAssets();
+      const wasmBlobUrl = URL.createObjectURL(
+        new Blob([wasmBytes], { type: 'application/wasm' }),
+      );
+      const fileset = {
+        wasmLoaderPath,
+        wasmBinaryPath: wasmBlobUrl,
+      };
       const makeOpts = (delegate: 'GPU' | 'CPU') => ({
         baseOptions: {
-          modelAssetPath: MEDIAPIPE_MODEL_URL,
+          modelAssetBuffer: new Uint8Array(modelBytes),
           delegate,
         },
         runningMode: 'VIDEO' as const,
@@ -122,14 +260,29 @@ export class CameraGestureService {
         minHandPresenceConfidence: 0.45,
         minTrackingConfidence: 0.4,
       });
-      let created: HandLandmarkerLike;
+
       try {
-        created = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('GPU'));
-      } catch {
-        created = await vision.HandLandmarker.createFromOptions(fileset, makeOpts('CPU'));
+        const delegates = resolvePreferredDelegates(this.isMobilePlatform);
+        let created: HandLandmarkerLike | null = null;
+        let lastErr: unknown = null;
+        for (const delegate of delegates) {
+          try {
+            created = await vision.HandLandmarker.createFromOptions(fileset, makeOpts(delegate));
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (!created) {
+          throw lastErr ?? new Error('HandLandmarker initialization failed');
+        }
+        this.landmarker = created;
+        // Release raw WASM/model ArrayBuffers now that HandLandmarker owns its WASM heap copy
+        this.prefetchedAssetsPromise = null;
+        return created;
+      } finally {
+        URL.revokeObjectURL(wasmBlobUrl);
       }
-      this.landmarker = created;
-      return created;
     })();
 
     this.modelInitPromise = pending.catch((err) => {
@@ -278,6 +431,7 @@ export class CameraGestureService {
       // Ignore cleanup errors
     }
     this.landmarker = null;
+    this.prefetchedAssetsPromise = null;
     this.modelInitPromise = null;
   }
 

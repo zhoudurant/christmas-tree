@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isValidTaskArchiveBuffer,
+  resolvePreferredDelegates,
+} from '../src/gesture/cameraGestureService';
+import {
   classifyHandLandmarks,
   GestureController,
   GestureZoomTracker,
@@ -414,5 +418,25 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
       t += 48;
     }
     expect(cameraZoom).toBeGreaterThan(1.15);
+  });
+
+  it('uses mobile CPU SIMD fast-path delegate and validates decompressed MediaPipe .task ZIP archive buffers', () => {
+    expect(resolvePreferredDelegates(true)).toEqual(['CPU']);
+    expect(resolvePreferredDelegates(false)).toEqual(['GPU', 'CPU']);
+
+    const validArchive = new Uint8Array(120_000);
+    validArchive[0] = 0x50; // 'P'
+    validArchive[1] = 0x4b; // 'K'
+    expect(isValidTaskArchiveBuffer(validArchive)).toBe(true);
+
+    const truncated = new Uint8Array(1024);
+    truncated[0] = 0x50;
+    truncated[1] = 0x4b;
+    expect(isValidTaskArchiveBuffer(truncated)).toBe(false);
+
+    const corrupt = new Uint8Array(120_000);
+    corrupt[0] = 0x1f;
+    corrupt[1] = 0x8b;
+    expect(isValidTaskArchiveBuffer(corrupt)).toBe(false);
   });
 });

@@ -3,9 +3,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 
+function computeAssetHashes(rootDir: string, relPaths: readonly string[]): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const rel of relPaths) {
+    const abs = path.join(rootDir, rel);
+    if (fs.existsSync(abs)) {
+      const hash = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 8);
+      hashes[rel] = hash;
+    }
+  }
+  return hashes;
+}
+
 function computeModelAssetHashes(): Record<string, string> {
   const modelsRoot = path.resolve(__dirname, 'public', 'models');
-  const relPaths = [
+  return computeAssetHashes(modelsRoot, [
     'happy-christmas.glb',
     'happy-christmas-text.glb',
     'arch-bear.glb',
@@ -15,22 +27,24 @@ function computeModelAssetHashes(): Record<string, string> {
     'mobile/arch-bear.glb',
     'mobile/arch-bear-blender.glb',
     'mobile/giant-bear.glb',
-  ];
-  const hashes: Record<string, string> = {};
-  for (const rel of relPaths) {
-    const abs = path.join(modelsRoot, rel);
-    if (fs.existsSync(abs)) {
-      const hash = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 8);
-      hashes[rel] = hash;
-    }
-  }
-  return hashes;
+  ]);
+}
+
+function computeMediaPipeAssetHashes(): Record<string, string> {
+  const mediapipeRoot = path.resolve(__dirname, 'public', 'mediapipe');
+  return computeAssetHashes(mediapipeRoot, [
+    'hand_landmarker.task',
+    'hand_landmarker.task.gz',
+    'wasm/vision_wasm_internal.js',
+    'wasm/vision_wasm_internal.wasm',
+  ]);
 }
 
 export default defineConfig(() => ({
   base: './',
   define: {
     __MODEL_ASSET_HASHES__: JSON.stringify(computeModelAssetHashes()),
+    __MEDIAPIPE_ASSET_HASHES__: JSON.stringify(computeMediaPipeAssetHashes()),
   },
   build: {
     outDir: 'dist',
