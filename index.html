@@ -13,9 +13,9 @@
     />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.js" />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.wasm" />
-    <script type="module" crossorigin src="./assets/index-CuWg4leo.js"></script>
+    <script type="module" crossorigin src="./assets/index-B2iKHsQt.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-vendor-CzDElNqH.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-D4W4zDeX.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-jxc52w4Y.css">
   </head>
   <body>
     <main
@@ -324,17 +324,7 @@
           hidden
           disabled
         >
-          <span class="pill-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="6.8" cy="7.2" r="2.7" />
-              <circle cx="17.2" cy="7.2" r="2.7" />
-              <circle cx="12" cy="13.2" r="6.8" />
-              <ellipse cx="12" cy="15.2" rx="2.7" ry="2.0" />
-              <circle cx="9.6" cy="11.8" r="0.85" fill="currentColor" stroke="none" />
-              <circle cx="14.4" cy="11.8" r="0.85" fill="currentColor" stroke="none" />
-              <path d="M11.2 14.5h1.6l-0.8 0.9z" fill="currentColor" stroke="none" />
-            </svg>
-          </span>
+          <span class="pill-icon bear-emoji-icon" aria-hidden="true">🐻</span>
         </button>
         <button
           id="gestureBtn"
@@ -419,7 +409,7 @@
             <span class="nebula-enter-line-sub">开始宣誓</span>
           </button>
           <p class="nebula-camera-note">
-            将请求摄像头用于本地手势互动，画面仅设备端识别不上传
+            将请求摄像头权限用于本地手势互动<br />画面仅设备端识别不会上传
           </p>
         </div>
       </div>
@@ -444,7 +434,6 @@
           >×</button>
         </div>
         <div class="gesture-cam-badge" id="gestureBadge">等待手势…</div>
-        <div class="gesture-cam-guide" aria-hidden="true">握拳星核 · 张开圣诞树 · 比心爱心</div>
       </aside>
 
       <!-- Bottom Nebula Gesture & Shape Legend Bar (visible in 26,000-particle nebula mode; clickable & gesture-synced) -->
@@ -454,40 +443,25 @@
         aria-label="星云手势与粒子形态切换"
         aria-hidden="true"
       >
+        <button class="legend-chip" type="button" data-shape="galaxy" data-active="false" tabindex="-1">
+          <span class="legend-emoji" aria-hidden="true">✌️</span>
+          <span class="legend-shape">银河</span>
+        </button>
         <button class="legend-chip" type="button" data-shape="core" data-active="false" tabindex="-1">
           <span class="legend-emoji" aria-hidden="true">✊</span>
-          <span class="legend-text">
-            <span class="legend-gesture">握拳</span>
-            <span class="legend-shape">星核</span>
-          </span>
+          <span class="legend-shape">星核</span>
         </button>
         <button class="legend-chip" type="button" data-shape="tree" data-active="true" tabindex="-1">
           <span class="legend-emoji" aria-hidden="true">🖐</span>
-          <span class="legend-text">
-            <span class="legend-gesture">五指张开</span>
-            <span class="legend-shape">圣诞树</span>
-          </span>
-        </button>
-        <button class="legend-chip" type="button" data-shape="galaxy" data-active="false" tabindex="-1">
-          <span class="legend-emoji" aria-hidden="true">✌️</span>
-          <span class="legend-text">
-            <span class="legend-gesture">比耶</span>
-            <span class="legend-shape">旋涡银河</span>
-          </span>
+          <span class="legend-shape">圣诞树</span>
         </button>
         <button class="legend-chip" type="button" data-shape="heart" data-active="false" tabindex="-1">
           <span class="legend-emoji" aria-hidden="true">🫰</span>
-          <span class="legend-text">
-            <span class="legend-gesture">比心</span>
-            <span class="legend-shape">立体爱心</span>
-          </span>
+          <span class="legend-shape">爱心</span>
         </button>
         <button class="legend-chip" type="button" data-shape="flake" data-active="false" tabindex="-1">
           <span class="legend-emoji" aria-hidden="true">☝️</span>
-          <span class="legend-text">
-            <span class="legend-gesture">单指</span>
-            <span class="legend-shape">冰晶雪花</span>
-          </span>
+          <span class="legend-shape">雪花</span>
         </button>
       </nav>
 
