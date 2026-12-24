@@ -12,7 +12,7 @@ import {
   CameraGestureService,
   type CameraGestureStatus,
 } from './gesture/cameraGestureService';
-import type { GestureOutput } from './gesture/gestureController';
+import { GESTURE_LABELS_ZH, type GestureOutput } from './gesture/gestureController';
 import type { NebulaGestureFieldInput, NebulaShapeId } from './scene3d/nebulaTree3d';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import {
@@ -42,7 +42,7 @@ const CONTEXT_LOST_RECOVERY_TIMEOUT_MS = 8000;
 const HD_CACHE_STORAGE_KEY = 'christmas-tree:hd-cached-sig:v1';
 const HD_UPGRADE_DELAY_MS = 1400;
 const BGM_PRELOAD_TIMEOUT_MS = 12000;
-const LIT_PROMPT_SETTLE_MS = 420;
+const LIT_MIN_VIEW_DURATION_MS = 10000;
 
 function withModelHash(relModelPath: string): string {
   const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
@@ -95,7 +95,6 @@ async function bootstrap(): Promise<void> {
   const gestureCloseBtn = requireElement<HTMLButtonElement>('gestureCloseBtn');
   const gestureToast = requireElement<HTMLElement>('gestureToast');
   const muteBtn = requireElement<HTMLButtonElement>('muteBtn');
-  const resetBtn = requireElement<HTMLButtonElement>('resetBtn');
   const nebulaEntrySlot = requireElement<HTMLElement>('nebulaEntrySlot');
   const nebulaEnterBtn = requireElement<HTMLButtonElement>('nebulaEnterBtn');
   const nebulaExitBtn = requireElement<HTMLButtonElement>('nebulaExitBtn');
@@ -103,8 +102,6 @@ async function bootstrap(): Promise<void> {
   const legendChips = Array.from(
     nebulaGestureLegend.querySelectorAll<HTMLButtonElement>('.legend-chip[data-shape]'),
   );
-  const snowResetOverlay = requireElement<HTMLElement>('snowResetOverlay');
-  const snowResetVeil = requireElement<HTMLElement>('snowResetVeil');
 
   const parsedParams = parseInspectionUrlParams(window.location.search);
   const deviceMemoryGb =
@@ -156,8 +153,8 @@ async function bootstrap(): Promise<void> {
     void gestureService.preloadModel().then((ready) => {
       gestureModelSettled = true;
       appShell.dataset.gestureModelReady = ready ? 'true' : 'fallback';
-      if (state.phase === 'lit_complete' && hasEntered && !snowWipeActive && !isContextLost) {
-        scheduleNebulaPromptWhenReady();
+      if (state.phase === 'lit_complete' && hasEntered && !isContextLost) {
+        tryOpenNebulaPrompt();
       }
     });
   };
@@ -181,9 +178,6 @@ async function bootstrap(): Promise<void> {
   let rawDownloadProgress = 0;
   let giftWrapState: GiftWrapProgressState = createInitialGiftWrapState();
   let lastPercentText = '';
-  let snowWipeActive = false;
-  let snowWipeElapsed = 0;
-  let snowWipeResetApplied = false;
   let activeLoadToken = 0;
 
   const clearContextLostTimer = (): void => {
@@ -281,7 +275,6 @@ async function bootstrap(): Promise<void> {
   setLoadingOverlayState('loading');
 
   let stage: ChristmasTree3DStage;
-  let finishSnowWipe = (): void => {};
   try {
     stage = new ChristmasTree3DStage(
       webglStage,
@@ -293,9 +286,6 @@ async function bootstrap(): Promise<void> {
           stateBeforeContextLoss = loadingState;
           clearUnwrapTimer();
           clearContextLostTimer();
-          if (snowWipeActive) {
-            finishSnowWipe();
-          }
           const lossLabel = hasEntered ? '3D 画面恢复中…' : '正在打包圣诞礼物…';
           showLoadingOverlay('loading', lossLabel);
           if (hasEntered) {
@@ -480,17 +470,20 @@ async function bootstrap(): Promise<void> {
   let lastNightAttr = '';
   let lastNebulaGatherAttr = '';
   let lastNebulaParticlesAttr = '';
-  let lastNebulaShapeAttr: NebulaShapeId = 'tree';
+  let lastNebulaShapeAttr: NebulaShapeId = 'core';
   let lastGestureStatusAttr = 'idle';
   let nebulaPromptTimerId: number | null = null;
+  let litMinDurationElapsed = false;
   let nebulaPromptOpen = false;
+  let isAwaitingCameraForNebula = false;
+  let needsInitialFistGuide = false;
   let lastModelReady = '';
 
   const setNebulaPromptOpen = (open: boolean): void => {
     nebulaPromptOpen = open;
     appShell.dataset.nebulaPrompt = open ? 'open' : 'hidden';
     nebulaEntrySlot.setAttribute('aria-hidden', String(!open));
-    nebulaEnterBtn.disabled = !open;
+    nebulaEnterBtn.disabled = !open || isAwaitingCameraForNebula;
     nebulaEnterBtn.tabIndex = open ? 0 : -1;
     nebulaEnterBtn.setAttribute('aria-hidden', String(!open));
   };
@@ -500,21 +493,32 @@ async function bootstrap(): Promise<void> {
       window.clearTimeout(nebulaPromptTimerId);
       nebulaPromptTimerId = null;
     }
+    litMinDurationElapsed = false;
   };
 
-  const scheduleNebulaPromptWhenReady = (): void => {
-    clearNebulaPromptTimer();
+  // Show nebula entry prompt only when BOTH >=10s have elapsed in lit_complete AND gesture model is ready
+  // (i.e. max(10s, gestureModelLoadDuration)).
+  const tryOpenNebulaPrompt = (): void => {
+    if (state.phase !== 'lit_complete' || !hasEntered || isContextLost || isAwaitingCameraForNebula) {
+      return;
+    }
+    if (!litMinDurationElapsed) return;
     if (!gestureModelSettled && !gestureService.isModelReady()) {
-      setNebulaPromptOpen(false);
       startGestureModelPreload();
       return;
     }
+    setNebulaPromptOpen(true);
+  };
+
+  const beginLitNightPromptGate = (): void => {
+    clearNebulaPromptTimer();
+    setNebulaPromptOpen(false);
+    startGestureModelPreload();
     nebulaPromptTimerId = window.setTimeout(() => {
       nebulaPromptTimerId = null;
-      if (state.phase === 'lit_complete' && hasEntered && !snowWipeActive && !isContextLost) {
-        setNebulaPromptOpen(true);
-      }
-    }, LIT_PROMPT_SETTLE_MS);
+      litMinDurationElapsed = true;
+      tryOpenNebulaPrompt();
+    }, LIT_MIN_VIEW_DURATION_MS);
   };
   setNebulaPromptOpen(false);
 
@@ -527,7 +531,7 @@ async function bootstrap(): Promise<void> {
       chip.setAttribute('aria-pressed', String(isMatch));
     }
   };
-  syncNebulaShapeUi('tree');
+  syncNebulaShapeUi('core');
   let lastDrawCalls = '';
   let lastTriangles = '';
   let lastSnappedBulbs = '';
@@ -573,7 +577,7 @@ async function bootstrap(): Promise<void> {
       }
 
       if (next.phase === 'lit_complete') {
-        scheduleNebulaPromptWhenReady();
+        beginLitNightPromptGate();
       } else {
         clearNebulaPromptTimer();
         if (nebulaPromptOpen) {
@@ -582,14 +586,12 @@ async function bootstrap(): Promise<void> {
       }
 
       // Hide & lock bottom slider once tree is fully lit (and throughout nebula transition & active view)
-      if (!snowWipeActive) {
-        const hideSlider =
-          next.phase === 'lit_complete' ||
-          next.phase === 'gathering_nebula' ||
-          next.phase === 'singularity_ready' ||
-          canExitNebula;
-        slider.setDisabled(hideSlider);
-      }
+      const hideSlider =
+        next.phase === 'lit_complete' ||
+        next.phase === 'gathering_nebula' ||
+        next.phase === 'singularity_ready' ||
+        canExitNebula;
+      slider.setDisabled(hideSlider);
     }
     const gatherAttr = next.nebulaGatherProgress.toFixed(2);
     if (gatherAttr !== lastNebulaGatherAttr) {
@@ -657,16 +659,21 @@ async function bootstrap(): Promise<void> {
   };
 
   const triggerNebulaAction = (action: NebulaAction): boolean => {
-    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) return false;
+    if (!isModelReady || !hasEntered || isContextLost) return false;
     const res = applyNebulaAction(state, action);
     if (res.state === state) return false;
     state = res.state;
     if (action.kind === 'enter_nebula') {
       clearNebulaPromptTimer();
       setNebulaPromptOpen(false);
-      stage.setNebulaShape('tree', true);
-      syncNebulaShapeUi('tree');
+      // Enter nebula defaulting to Celestial Star-Core (星核) and guide user to clench fist ✊ first
+      needsInitialFistGuide = true;
+      gestureService.setIdlePrompt('请先握拳 ✊');
+      stage.setNebulaShape('core', true);
+      syncNebulaShapeUi('core');
     } else if (action.kind === 'exit_nebula') {
+      needsInitialFistGuide = false;
+      gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
       slider.reset();
       if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
         gestureService.stop();
@@ -678,6 +685,27 @@ async function bootstrap(): Promise<void> {
     }
     syncDomHud(state);
     return true;
+  };
+
+  /** Bear button (🐻): returns directly to the initial post-load snow-covered realistic scene. */
+  const returnToInitialRealisticScene = (): void => {
+    if (!isModelReady || !hasEntered || isContextLost) return;
+    isAwaitingCameraForNebula = false;
+    needsInitialFistGuide = false;
+    clearNebulaPromptTimer();
+    setNebulaPromptOpen(false);
+    gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+    if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
+      gestureService.stop();
+    }
+    slider.reset();
+    slider.setDisabled(false);
+    stage.resetParticles();
+    state = createStateAtProgress(1, 0, state.elapsedTime);
+    sound.handleEvents([{ kind: 'nebula_exited' }]);
+    stage.setCameraOrbitDeg(0, 3.5, false);
+    stage.render(0, state, 0);
+    syncDomHud(state);
   };
 
   const applyNebulaShapeSelection = (shape: NebulaShapeId): void => {
@@ -694,18 +722,39 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  nebulaEnterBtn.addEventListener('click', () => {
+  nebulaEnterBtn.addEventListener('click', async () => {
+    if (isAwaitingCameraForNebula || state.phase !== 'lit_complete') return;
     sound.unlock();
     syncMuteButton();
-    // Synchronously request local webcam permission on user confirmation of the prompt notice
-    if (gestureService.getStatus() === 'idle' || gestureService.getStatus() === 'error') {
-      void gestureService.start();
+
+    isAwaitingCameraForNebula = true;
+    nebulaEnterBtn.disabled = true;
+    nebulaEnterBtn.classList.add('is-authorizing');
+
+    // Await camera permission resolution BEFORE transitioning into the nebula view so the dissolve
+    // & bloom animation never plays behind the native system camera permission popup!
+    let cameraReady = gestureService.isRunning();
+    if (!cameraReady) {
+      gestureService.setIdlePrompt('请先握拳 ✊');
+      cameraReady = await gestureService.start();
     }
-    triggerNebulaAction({ kind: 'enter_nebula', source: 'button' });
+
+    isAwaitingCameraForNebula = false;
+    nebulaEnterBtn.classList.remove('is-authorizing');
+
+    if (state.phase !== 'lit_complete' || !hasEntered || isContextLost) return;
+
+    if (triggerNebulaAction({ kind: 'enter_nebula', source: 'button' })) {
+      if (cameraReady) {
+        showGestureToast('请先握拳 ✊ 感受星核，再变换手势探索更多形态', 4600);
+      } else {
+        showGestureToast('未开启摄像头，可点击下方按钮切换 6 种星云形态', 3600);
+      }
+    }
   });
 
   nebulaExitBtn.addEventListener('click', () => {
-    triggerNebulaAction({ kind: 'exit_nebula', source: 'button' });
+    returnToInitialRealisticScene();
   });
 
   // === Local On-Device Camera Hand Gesture Controller (lazy-loaded on click) ===
@@ -727,7 +776,6 @@ async function bootstrap(): Promise<void> {
 
   let lastGestureHandCx: number | null = null;
   let lastGestureHandCy: number | null = null;
-  let lastGesturePulseMs = 0;
 
   const syncGestureStatusUi = (status: CameraGestureStatus, message: string): void => {
     if (status !== lastGestureStatusAttr) {
@@ -754,7 +802,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleGestureFrame = (out: GestureOutput): void => {
-    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) {
+    if (!isModelReady || !hasEntered || isContextLost) {
       return;
     }
 
@@ -767,11 +815,11 @@ async function bootstrap(): Promise<void> {
 
     // 1. At singularity_ready, opening palm (five) or finger-heart wakes the 26,000-particle nebula directly!
     if (state.phase === 'singularity_ready') {
-      if (out.label === 'five' || out.label === 'heart') {
+      if (out.label === 'five' || out.label === 'heart' || out.label === 'fist') {
         sound.unlock();
         syncMuteButton();
         if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('星云已唤醒 · 挥动手掌可 360° 旋转观赏', 2800);
+          showGestureToast('请先握拳 ✊ 感受星核，再变换手势探索更多形态', 4200);
         }
       }
       lastGestureHandCx = null;
@@ -780,18 +828,12 @@ async function bootstrap(): Promise<void> {
     }
 
     // 2. Inside 26,000-particle nebula mode:
-    //    ✌️ two -> galaxy (银河), ✊ fist -> core (星核), 🖐 five -> tree (圣诞树),
-    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花).
-    //    Hand movement smoothly orbits the 3D nebula in 360° yaw & elevation;
-    //    tree / flake / core / heart stay 100% geometrically pristine (ZERO weird particle warping!).
+    //    ✌️ two -> merry (MERRY), ✊ fist -> core (星核, default), 🖐 five -> tree (圣诞树),
+    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花), 👌 circle -> wreath (花环).
+    //    All 6 shapes stay 100% geometrically pristine (ZERO particle warping) and rotate smoothly 360°.
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
       const nx = out.label === 'point' ? out.tipX : out.cx;
       const ny = out.label === 'point' ? out.tipY : out.cy;
-      const worldHandPos = {
-        x: (nx - 0.5) * 8.4,
-        y: 0.65 + (1 - ny) * 6.4,
-        z: 1.5,
-      };
 
       // Smooth 2-axis hand motion rotates the 3D sculpture 360° horizontally & gently tilts elevation
       if (lastGestureHandCx !== null && lastGestureHandCy !== null) {
@@ -806,48 +848,49 @@ async function bootstrap(): Promise<void> {
       lastGestureHandCx = nx;
       lastGestureHandCy = ny;
 
-      const now = performance.now();
-      if (out.label === 'two') {
-        if (lastNebulaShapeAttr !== 'galaxy') syncNebulaShapeUi('galaxy');
-        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
-        if (canPulse) lastGesturePulseMs = now;
-        stage.setNebulaGestureField({
-          shape: 'galaxy',
-          handPos: worldHandPos,
-          handActive: 0.72,
-          handMode: 1,
-          handPower: 0.76,
-          curl: 0.9,
-          triggerPulseAt: canPulse ? worldHandPos : null,
-        });
-      } else if (out.label === 'fist') {
+      if (out.label === 'fist') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+          showGestureToast('已感应星核 ✊ · 试试张开五指 🖐 或比心 🫰', 3000);
+        }
         if (lastNebulaShapeAttr !== 'core') syncNebulaShapeUi('core');
-        stage.setNebulaGestureField({
-          shape: 'core',
-          handActive: 0,
-          curl: 0,
-        });
+        stage.setNebulaGestureField({ shape: 'core', handActive: 0, curl: 0 });
+      } else if (out.label === 'two') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+        }
+        if (lastNebulaShapeAttr !== 'merry') syncNebulaShapeUi('merry');
+        stage.setNebulaGestureField({ shape: 'merry', handActive: 0, curl: 0 });
       } else if (out.label === 'five') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+        }
         if (lastNebulaShapeAttr !== 'tree') syncNebulaShapeUi('tree');
-        stage.setNebulaGestureField({
-          shape: 'tree',
-          handActive: 0,
-          curl: 0,
-        });
+        stage.setNebulaGestureField({ shape: 'tree', handActive: 0, curl: 0 });
       } else if (out.label === 'heart') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+        }
         if (lastNebulaShapeAttr !== 'heart') syncNebulaShapeUi('heart');
-        stage.setNebulaGestureField({
-          shape: 'heart',
-          handActive: 0,
-          curl: 0,
-        });
+        stage.setNebulaGestureField({ shape: 'heart', handActive: 0, curl: 0 });
       } else if (out.label === 'point') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+        }
         if (lastNebulaShapeAttr !== 'flake') syncNebulaShapeUi('flake');
-        stage.setNebulaGestureField({
-          shape: 'flake',
-          handActive: 0,
-          curl: 0,
-        });
+        stage.setNebulaGestureField({ shape: 'flake', handActive: 0, curl: 0 });
+      } else if (out.label === 'circle') {
+        if (needsInitialFistGuide) {
+          needsInitialFistGuide = false;
+          gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
+        }
+        if (lastNebulaShapeAttr !== 'wreath') syncNebulaShapeUi('wreath');
+        stage.setNebulaGestureField({ shape: 'wreath', handActive: 0, curl: 0 });
       }
     }
   };
@@ -908,42 +951,6 @@ async function bootstrap(): Promise<void> {
     syncMuteButton();
   });
 
-  const SNOW_WIPE_APPROACH_SEC = 1.95;
-  const SNOW_WIPE_HOLD_SEC = 0.25;
-  const SNOW_WIPE_FADE_SEC = 0.95;
-  const SNOW_WIPE_TOTAL_SEC =
-    SNOW_WIPE_APPROACH_SEC + SNOW_WIPE_HOLD_SEC + SNOW_WIPE_FADE_SEC;
-
-  finishSnowWipe = (): void => {
-    snowWipeActive = false;
-    snowWipeResetApplied = false;
-    slider.setDisabled(false);
-    resetBtn.classList.remove('is-resnowing');
-    snowResetOverlay.classList.remove('is-active');
-    snowResetVeil.style.opacity = '0';
-    stage.setSnowCrystalTransition(false, 0, 0, 0);
-  };
-
-  resetBtn.addEventListener('click', () => {
-    if (!isModelReady || !hasEntered || snowWipeActive || isContextLost) return;
-    clearNebulaPromptTimer();
-    setNebulaPromptOpen(false);
-    if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
-      gestureService.stop();
-    }
-    snowWipeActive = true;
-    snowWipeElapsed = 0;
-    snowWipeResetApplied = false;
-    slider.setDisabled(true);
-    if (document.activeElement === sliderTrack) {
-      sliderTrack.blur();
-    }
-    resetBtn.classList.add('is-resnowing');
-    snowResetOverlay.classList.add('is-active');
-    snowResetVeil.style.opacity = '0';
-    stage.setSnowCrystalTransition(true, 0, 1, 0);
-  });
-
   window.addEventListener('resize', () => {
     stage.resize();
     slider.invalidateMetrics();
@@ -991,73 +998,15 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    let snowfallBoost = 0;
-    let renderedThisFrame = false;
     if (isModelReady && hasEntered) {
-      if (snowWipeActive) {
-        snowWipeElapsed += clampedDt;
-        const tWipe = snowWipeElapsed;
+      const sample = slider.sample(clampedDt);
+      const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
+      const result = stepSimulation(state, input);
+      state = result.state;
 
-        if (tWipe < SNOW_WIPE_APPROACH_SEC) {
-          const p = Math.min(1, tWipe / SNOW_WIPE_APPROACH_SEC);
-          // Bloom frosted white-out veil gently only in the final third as the 3D crystal fills the lens
-          const veilP = Math.max(0, Math.min(1, (p - 0.64) / 0.34));
-          const veilOpacity = veilP * veilP * (3 - 2 * veilP);
-          snowResetVeil.style.opacity = veilOpacity.toFixed(3);
-          stage.setSnowCrystalTransition(true, p, 1, tWipe);
-          snowfallBoost = Math.sin(p * Math.PI) * 0.85;
-        } else if (tWipe < SNOW_WIPE_APPROACH_SEC + SNOW_WIPE_HOLD_SEC) {
-          // 3D crystal & frosted white-out cover 100% of the viewport: snap tree cleanly back to initial state
-          if (!snowWipeResetApplied) {
-            snowWipeResetApplied = true;
-            slider.reset();
-            stage.resetParticles();
-            state = createStateAtProgress(1, 0, state.elapsedTime);
-            stage.setSnowCrystalTransition(false, 1, 0, tWipe);
-            stage.render(0, state, 0);
-            syncDomHud(state);
-            renderedThisFrame = true;
-          }
-          snowResetVeil.style.opacity = '1';
-        } else if (tWipe < SNOW_WIPE_TOTAL_SEC) {
-          if (!snowWipeResetApplied) {
-            snowWipeResetApplied = true;
-            slider.reset();
-            stage.resetParticles();
-            state = createStateAtProgress(1, 0, state.elapsedTime);
-            stage.setSnowCrystalTransition(false, 1, 0, tWipe);
-            stage.render(0, state, 0);
-            syncDomHud(state);
-            renderedThisFrame = true;
-          }
-          const q = Math.min(
-            1,
-            (tWipe - SNOW_WIPE_APPROACH_SEC - SNOW_WIPE_HOLD_SEC) / SNOW_WIPE_FADE_SEC,
-          );
-          const fadeOut = 1 - q * q * (3 - 2 * q);
-          snowResetVeil.style.opacity = fadeOut.toFixed(3);
-          snowfallBoost = fadeOut * 0.4;
-        } else {
-          if (!snowWipeResetApplied) {
-            slider.reset();
-            stage.resetParticles();
-            state = createStateAtProgress(1, 0, state.elapsedTime);
-            stage.render(0, state, 0);
-            syncDomHud(state);
-            renderedThisFrame = true;
-          }
-          finishSnowWipe();
-        }
-      } else {
-        const sample = slider.sample(clampedDt);
-        const input = sanitizeSliderInput(sample.position, clampedDt, sample.isDragging);
-        const result = stepSimulation(state, input);
-        state = result.state;
-
-        if (result.events.length > 0) {
-          stage.ingestEvents(result.events, state);
-          sound.handleEvents(result.events);
-        }
+      if (result.events.length > 0) {
+        stage.ingestEvents(result.events, state);
+        sound.handleEvents(result.events);
       }
     }
 
@@ -1067,8 +1016,8 @@ async function bootstrap(): Promise<void> {
       unwrapLidStillOpaque ||
       (!hasEntered &&
         (loadingState === 'loading' || loadingState === 'ready' || loadingState === 'error'));
-    if (!isCoveredByOpaqueGiftLid && !renderedThisFrame) {
-      stage.render(clampedDt, state, snowfallBoost);
+    if (!isCoveredByOpaqueGiftLid) {
+      stage.render(clampedDt, state, 0);
       syncDomHud(state);
     }
 
@@ -1124,7 +1073,7 @@ async function bootstrap(): Promise<void> {
         .upgradeModelSeamlessly(
           buildTierAssets('desktop'),
           () => state,
-          () => snowWipeActive || state.shakeActivity > 0.15,
+          () => state.shakeActivity > 0.15,
           proceduralOptions,
         )
         .then((upgraded) => {

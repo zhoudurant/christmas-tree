@@ -68,6 +68,28 @@ const REAL_FINGER_HEART_LANDSCAPE_WL: readonly HandLandmarkPoint[] = [
   { x: -0.0326, y: -0.0098, z: 0.0082 }, { x: -0.0325, y: -0.013, z: 0.0315 }, { x: -0.0286, y: -0.0025, z: 0.0418 },
 ];
 
+// De-identified numeric 21-point landmarks captured offline from MediaPipe HandLandmarker
+// on a real full-hand hollow O-circle gesture (⭕ 圆圈 -> 花环, original + horizontally mirrored)
+const REAL_O_CIRCLE_ORIG_LM: readonly HandLandmarkPoint[] = [
+  { x: 0.6586, y: 0.7342, z: 0 }, { x: 0.4556, y: 0.7217, z: 0.0318 }, { x: 0.3412, y: 0.6887, z: 0.0189 },
+  { x: 0.2477, y: 0.6648, z: -0.0178 }, { x: 0.1947, y: 0.619, z: -0.0558 }, { x: 0.4442, y: 0.4863, z: 0.088 },
+  { x: 0.2781, y: 0.4574, z: 0.0636 }, { x: 0.2167, y: 0.5143, z: 0.0246 }, { x: 0.2019, y: 0.5682, z: -0.0021 },
+  { x: 0.4697, y: 0.4752, z: 0.039 }, { x: 0.2526, y: 0.4433, z: 0.0234 }, { x: 0.1871, y: 0.5137, z: -0.0107 },
+  { x: 0.1956, y: 0.5757, z: -0.0375 }, { x: 0.4798, y: 0.4812, z: -0.0154 }, { x: 0.274, y: 0.4594, z: -0.0274 },
+  { x: 0.2061, y: 0.5246, z: -0.0411 }, { x: 0.2124, y: 0.5869, z: -0.0528 }, { x: 0.4784, y: 0.5043, z: -0.0714 },
+  { x: 0.3093, y: 0.4877, z: -0.08 }, { x: 0.2424, y: 0.5251, z: -0.0797 }, { x: 0.2318, y: 0.5686, z: -0.0791 },
+];
+
+const REAL_O_CIRCLE_MIRROR_LM: readonly HandLandmarkPoint[] = [
+  { x: 0.3669, y: 0.7125, z: 0 }, { x: 0.5468, y: 0.7064, z: 0.1246 }, { x: 0.6582, y: 0.6764, z: 0.1609 },
+  { x: 0.7497, y: 0.6675, z: 0.1555 }, { x: 0.786, y: 0.6258, z: 0.1496 }, { x: 0.5721, y: 0.494, z: 0.212 },
+  { x: 0.7044, y: 0.4584, z: 0.2074 }, { x: 0.7849, y: 0.5122, z: 0.178 }, { x: 0.8005, y: 0.5717, z: 0.1615 },
+  { x: 0.5492, y: 0.4842, z: 0.1217 }, { x: 0.7283, y: 0.4437, z: 0.1061 }, { x: 0.808, y: 0.5182, z: 0.0694 },
+  { x: 0.8046, y: 0.5816, z: 0.0537 }, { x: 0.5382, y: 0.4825, z: 0.0299 }, { x: 0.7074, y: 0.4513, z: 0.0272 },
+  { x: 0.7911, y: 0.5226, z: 0.0288 }, { x: 0.7892, y: 0.583, z: 0.0353 }, { x: 0.5408, y: 0.5066, z: -0.0569 },
+  { x: 0.6921, y: 0.4845, z: -0.0488 }, { x: 0.7636, y: 0.5289, z: -0.0324 }, { x: 0.7758, y: 0.5708, z: -0.0178 },
+];
+
 type SyntheticPose =
   | 'five'
   | 'fist'
@@ -240,7 +262,15 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
     expect(classifyHandLandmarks(makeHand('heart_wide_v'), 120, { aspectRatio: 0.75 }).label).toBe('heart');
     expect(classifyHandLandmarks(makeHand('heart_tight'), 130, { aspectRatio: 0.75 }).label).toBe('heart');
 
-    // Adversarial negatives: classic/loose OK must NOT trigger heart; fists & points must stay distinct
+    // Real MediaPipe full-hand O-circle gesture (⭕ 圆圈 -> 花环) across both hands
+    const circleOrigRes = classifyHandLandmarks(REAL_O_CIRCLE_ORIG_LM, 135, { aspectRatio: 0.75 });
+    expect(circleOrigRes.label).toBe('circle');
+    expect(circleOrigRes.conf).toBeGreaterThanOrEqual(0.85);
+    const circleMirrorRes = classifyHandLandmarks(REAL_O_CIRCLE_MIRROR_LM, 138, { aspectRatio: 0.75 });
+    expect(circleMirrorRes.label).toBe('circle');
+    expect(circleMirrorRes.conf).toBeGreaterThanOrEqual(0.85);
+
+    // Classic/loose OK must NOT trigger heart or O-circle; fists & points stay cleanly distinct
     expect(classifyHandLandmarks(makeHand('ok_classic'), 140, { aspectRatio: 0.75 }).label).toBe('none');
     expect(classifyHandLandmarks(makeHand('ok_loose'), 150, { aspectRatio: 0.75 }).label).toBe('none');
     expect(classifyHandLandmarks(makeHand('fist'), 160, { aspectRatio: 0.75 }).label).toBe('fist');

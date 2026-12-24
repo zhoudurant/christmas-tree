@@ -58,6 +58,7 @@ export class CameraGestureService {
   private lastDetectMs = 0;
   private lastVideoTime = -1;
   private startToken = 0;
+  private idlePromptText: string = GESTURE_LABELS_ZH.none;
 
   constructor(
     videoEl: HTMLVideoElement,
@@ -82,6 +83,13 @@ export class CameraGestureService {
 
   public isModelReady(): boolean {
     return this.landmarker !== null;
+  }
+
+  public setIdlePrompt(text: string): void {
+    this.idlePromptText = text || GESTURE_LABELS_ZH.none;
+    if (this.status === 'running' && this.badgeEl.textContent === GESTURE_LABELS_ZH.none) {
+      this.badgeEl.textContent = this.idlePromptText;
+    }
   }
 
   /**
@@ -223,8 +231,8 @@ export class CameraGestureService {
 
     this.lastDetectMs = 0;
     this.lastVideoTime = -1;
-    this.setStatus('running', '手势识别已开启 · 五指圣诞树 / 握拳星核 / 比心爱心');
-    this.badgeEl.textContent = GESTURE_LABELS_ZH.none;
+    this.setStatus('running', '');
+    this.badgeEl.textContent = this.idlePromptText;
     this.scheduleLoop();
     return true;
   }
@@ -305,7 +313,9 @@ export class CameraGestureService {
           ? '#ffcf72'
           : label === 'two' || label === 'heart'
             ? '#ff9ecb'
-            : '#8ef5c4';
+            : label === 'circle'
+              ? '#ff6b8a'
+              : '#8ef5c4';
 
     ctx.save();
     ctx.lineWidth = 1.8;
@@ -358,13 +368,16 @@ export class CameraGestureService {
                 worldLandmarks: res.worldLandmarks?.[0] ?? null,
               });
               const out = this.controller.update(sample);
-              this.drawLandmarks(firstHand, out.committed ? out.label : sample.label);
-              this.badgeEl.textContent = GESTURE_LABELS_ZH[out.committed ? out.label : sample.label];
+              const displayLabel = out.committed ? out.label : sample.label;
+              this.drawLandmarks(firstHand, displayLabel);
+              this.badgeEl.textContent =
+                displayLabel === 'none' ? this.idlePromptText : GESTURE_LABELS_ZH[displayLabel];
               this.callbacks.onGestureFrame(out, sample.label);
             } else {
               this.clearOverlay();
               const out = this.controller.lost(now);
-              this.badgeEl.textContent = GESTURE_LABELS_ZH[out.label];
+              this.badgeEl.textContent =
+                out.label === 'none' ? this.idlePromptText : GESTURE_LABELS_ZH[out.label];
               this.callbacks.onGestureFrame(out, 'none');
             }
           } catch {

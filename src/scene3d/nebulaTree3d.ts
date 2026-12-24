@@ -8,14 +8,15 @@ const TREE_R = 2.68;
 const STAR_R = 0.48;
 const TIERS = 7;
 
-export type NebulaShapeId = 'core' | 'tree' | 'galaxy' | 'heart' | 'flake';
+export type NebulaShapeId = 'core' | 'tree' | 'merry' | 'heart' | 'flake' | 'wreath';
 
 export const NEBULA_SHAPE_INDEX: Readonly<Record<NebulaShapeId, number>> = {
   core: 0,
   tree: 1,
-  galaxy: 2,
+  merry: 2,
   heart: 3,
   flake: 4,
+  wreath: 5,
 };
 
 export interface NebulaGestureFieldInput {
@@ -33,9 +34,10 @@ export interface NebulaParticleAttributesData {
   readonly count: number;
   readonly aCore: Float32Array;
   readonly aTree: Float32Array;
-  readonly aShapeA: Float32Array;
+  readonly aMerry: Float32Array;
   readonly aHeart: Float32Array;
   readonly aFlake: Float32Array;
+  readonly aWreath: Float32Array;
   readonly aColor: Float32Array;
   readonly aSize: Float32Array;
   readonly aSeed: Float32Array;
@@ -58,9 +60,66 @@ function createDeterministicRng(seed: number): () => number {
 }
 
 /**
- * Pure deterministic generator for the 26,000-particle classic Christmas stardust tree
- * (7 flared emerald canopy tiers, 5 golden spiral ribbons, 84 colorful ornament clusters,
- * crowning 5-point star, tier-rim accent rings, trunk, and 3-arm spiral galaxy spread target).
+ * Samples crisp serif typography pixels for "MERRY" / "CHRISTMAS" via offscreen Canvas 2D
+ * (matching reference GitHub engine.ts textSamples), with a deterministic stroke-glyph fallback
+ * for headless Node unit tests where Canvas 2D is unavailable.
+ */
+function sampleMerryTextPoints(): Float32Array {
+  if (typeof document !== 'undefined') {
+    const cv = document.createElement('canvas');
+    cv.width = 960;
+    cv.height = 300;
+    const g = cv.getContext('2d');
+    if (g) {
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = '700 144px Georgia, "Times New Roman", serif';
+      g.fillText('MERRY', 480, 96);
+      g.font = '700 100px Georgia, "Times New Roman", serif';
+      g.fillText('CHRISTMAS', 480, 218);
+      const data = g.getImageData(0, 0, cv.width, cv.height).data;
+      const pts: number[] = [];
+      for (let y = 0; y < cv.height; y += 2) {
+        for (let x = 0; x < cv.width; x += 2) {
+          if ((data[(y * cv.width + x) * 4 + 3] ?? 0) > 110) {
+            pts.push((x - 480) / 480, (150 - y) / 150);
+          }
+        }
+      }
+      if (pts.length >= 200) {
+        return new Float32Array(pts);
+      }
+    }
+  }
+
+  // Deterministic vector-stroke fallback for Node/Vitest environments ("M E R R Y")
+  const segs: Array<readonly [number, number, number, number]> = [
+    // M
+    [-0.92, -0.4, -0.92, 0.45], [-0.92, 0.45, -0.76, 0.0], [-0.76, 0.0, -0.60, 0.45], [-0.60, 0.45, -0.60, -0.4],
+    // E
+    [-0.45, -0.4, -0.45, 0.45], [-0.45, 0.45, -0.20, 0.45], [-0.45, 0.03, -0.24, 0.03], [-0.45, -0.4, -0.20, -0.4],
+    // R
+    [-0.08, -0.4, -0.08, 0.45], [-0.08, 0.45, 0.14, 0.45], [0.14, 0.45, 0.14, 0.05], [0.14, 0.05, -0.08, 0.05], [0.02, 0.05, 0.17, -0.4],
+    // R
+    [0.28, -0.4, 0.28, 0.45], [0.28, 0.45, 0.50, 0.45], [0.50, 0.45, 0.50, 0.05], [0.50, 0.05, 0.28, 0.05], [0.38, 0.05, 0.53, -0.4],
+    // Y
+    [0.64, 0.45, 0.78, 0.04], [0.92, 0.45, 0.78, 0.04], [0.78, 0.04, 0.78, -0.4],
+  ];
+  const fallback: number[] = [];
+  for (const [x1, y1, x2, y2] of segs) {
+    for (let s = 0; s <= 24; s++) {
+      const u = s / 24;
+      fallback.push(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u);
+    }
+  }
+  return new Float32Array(fallback);
+}
+
+/**
+ * Pure deterministic generator for the 26,000-particle 6-shape Christmas nebula sculpture:
+ * core (celestial star-core), tree (7-tier stardust tree), merry ("MERRY CHRISTMAS" typography),
+ * heart (3D rose-gold heart), flake (6-arm crystal snowflake), and wreath (braided Christmas wreath + red bow).
  */
 export function buildNebulaParticleAttributes(
   count = NEBULA_PARTICLE_COUNT,
@@ -71,14 +130,17 @@ export function buildNebulaParticleAttributes(
 
   const aCore = new Float32Array(n * 3);
   const aTree = new Float32Array(n * 3);
-  const aShapeA = new Float32Array(n * 3);
+  const aMerry = new Float32Array(n * 3);
   const aHeart = new Float32Array(n * 3);
   const aFlake = new Float32Array(n * 3);
+  const aWreath = new Float32Array(n * 3);
   const aColor = new Float32Array(n * 3);
   const aSize = new Float32Array(n);
   const aSeed = new Float32Array(n);
   const aKind = new Float32Array(n);
   const kindCounts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const merryPts = sampleMerryTextPoints();
+  const merryPtCount = Math.max(1, Math.floor(merryPts.length / 2));
 
   // Build dendritic 6-arm crystal snowflake segments (in XY plane centered at origin)
   const flakeSegments: Array<readonly [number, number, number, number, number]> = [];
@@ -321,14 +383,42 @@ export function buildNebulaParticleAttributes(
     aCore[p + 1] = NEBULA_SINGULARITY_CENTER.y + cy;
     aCore[p + 2] = cz;
 
-    // Three-arm spiral galaxy spread formation centered at NEBULA_SINGULARITY_CENTER
-    const arm = Math.floor(rng() * 3);
-    const tt = Math.pow(rng(), 0.62);
-    const sRad = 1.9 + tt * 8.6;
-    const sAng = (arm * Math.PI * 2) / 3 + tt * 4.6 + rand(-0.5, 0.5);
-    aShapeA[p] = Math.cos(sAng) * sRad;
-    aShapeA[p + 1] = NEBULA_SINGULARITY_CENTER.y + rand(-1, 1) * (0.75 + (1 - tt) * 1.45);
-    aShapeA[p + 2] = Math.sin(sAng) * sRad;
+    // 3D "MERRY CHRISTMAS" luminous serif typography (sized to frame cleanly on both portrait mobile & desktop)
+    const mpIdx = Math.floor(rng() * merryPtCount) * 2;
+    const mNx = merryPts[mpIdx] ?? 0;
+    const mNy = merryPts[mpIdx + 1] ?? 0;
+    aMerry[p] = mNx * 2.55 + rand(-0.028, 0.028);
+    aMerry[p + 1] = 3.25 + mNy * 1.18 + rand(-0.024, 0.024);
+    aMerry[p + 2] = rand(-0.18, 0.18);
+
+    // 3D braided Christmas Wreath (花环) with crimson ribbon bow & tails at crown (adapted from ref engine.ts)
+    const wreathPick = rng();
+    if (wreathPick < 0.17) {
+      const side = rng() < 0.5 ? -1 : 1;
+      if (rng() < 0.64) {
+        // Left / right ribbon bow loops at top of wreath
+        const th = rng() * Math.PI * 2;
+        aWreath[p] = side * (0.28 + Math.cos(th) * 0.26) + rand(-0.03, 0.03);
+        aWreath[p + 1] = 5.26 + Math.sin(th) * 0.2 + rand(-0.03, 0.03);
+        aWreath[p + 2] = Math.sin(th) * 0.14;
+      } else {
+        // Twin flowing bow ribbon tails
+        const u = rng();
+        aWreath[p] = side * (0.1 + u * 0.46) - side * Math.sin(u * 3.1) * 0.07;
+        aWreath[p + 1] = 5.15 - u * 0.68;
+        aWreath[p + 2] = rand(-0.14, 0.14);
+      }
+    } else {
+      // Twin-strand braided evergreen wreath ring
+      const ang = rng() * Math.PI * 2;
+      const strand = rng();
+      const weave = Math.sin(ang * 7 + strand * Math.PI) * 0.1;
+      const thickness = rand(-0.24, 0.24);
+      const rr = 1.98 + (strand < 0.55 ? 0 : 0.14) + weave + thickness;
+      aWreath[p] = Math.cos(ang) * rr + rand(-0.045, 0.045);
+      aWreath[p + 1] = 3.22 + Math.sin(ang) * rr * 0.92 + rand(-0.045, 0.045);
+      aWreath[p + 2] = rand(-1, 1) * (0.12 + 0.22 * rng());
+    }
 
     // 3D volumetric romantic heart formation centered at (0, 3.35, 0)
     const ht = rng() * Math.PI * 2;
@@ -395,9 +485,10 @@ export function buildNebulaParticleAttributes(
     count: n,
     aCore,
     aTree,
-    aShapeA,
+    aMerry,
     aHeart,
     aFlake,
+    aWreath,
     aColor,
     aSize,
     aSeed,
@@ -469,9 +560,10 @@ function createStarFlareTexture(): THREE.CanvasTexture {
 const NEBULA_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aCore;
   attribute vec3 aTree;
-  attribute vec3 aShapeA;
+  attribute vec3 aMerry;
   attribute vec3 aHeart;
   attribute vec3 aFlake;
+  attribute vec3 aWreath;
   attribute vec3 aRealPos;
   attribute vec3 aRealColor;
   attribute vec3 aColor;
@@ -483,11 +575,11 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
   uniform float uPixelScale;
   uniform float uSizeK;
   uniform float uGather;        // 0..1 two-stage: 0..0.44 dissolve realistic scene into particles, 0.44..1.0 vortex gather to singularity
-  uniform float uBloom;         // 0..1 supernova burst -> spiral settle into 26,000-particle tree
+  uniform float uBloom;         // 0..1 supernova burst -> spiral settle into active 26,000-particle shape
   uniform float uInNebula;      // 0 = dissolve/gather/singularity mode, 1 = nebula bloom/active mode
   uniform float uVisibility;    // 0..1 global fade envelope
-  uniform float uFromShape;     // 0=core, 1=tree, 2=galaxy, 3=heart, 4=flake
-  uniform float uToShape;       // 0=core, 1=tree, 2=galaxy, 3=heart, 4=flake
+  uniform float uFromShape;     // 0=core, 1=tree, 2=merry, 3=heart, 4=flake, 5=wreath
+  uniform float uToShape;       // 0=core, 1=tree, 2=merry, 3=heart, 4=flake, 5=wreath
   uniform float uShapeMix;      // 0..1 smooth morph transition between uFromShape and uToShape
   uniform vec3 uSingularity;
 
@@ -521,12 +613,22 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
     return uSingularity + rotateYVec(rel * breathe, t * 0.14);
   }
 
+  vec3 evalBurstCloudPos(float seed) {
+    float arm = floor(fract(seed * 3.0) * 3.0);
+    float tt = pow(fract(seed * 13.37), 0.62);
+    float sRad = 1.6 + tt * 5.8;
+    float sAng = arm * 2.094395 + tt * 4.4 + (fract(seed * 29.1) - 0.5);
+    float sy = uSingularity.y + (fract(seed * 47.3) - 0.5) * 2.4 * (0.65 + (1.0 - tt));
+    return vec3(cos(sAng) * sRad, sy, sin(sAng) * sRad);
+  }
+
   vec3 evalShapePos(float shapeId) {
     if (shapeId < 0.5) return evalSingularityCorePos(aSeed, uTime);
     if (shapeId < 1.5) return aTree;
-    if (shapeId < 2.5) return aShapeA;
+    if (shapeId < 2.5) return aMerry;
     if (shapeId < 3.5) return aHeart;
-    return aFlake;
+    if (shapeId < 4.5) return aFlake;
+    return aWreath;
   }
 
   vec3 evalShapeColor(float shapeId) {
@@ -541,7 +643,6 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       vec3 ringCol = mix(ringCyan, ringViolet, smoothstep(0.62, 0.95, aSeed));
       float isRingZone = smoothstep(1.05, 1.48, coreDist);
       vec3 cCol = mix(sphereCol, ringCol, isRingZone);
-      // Keep core density balanced so overlapping additive points look crisp & sparkling, never overexposed
       float coreGain = mix(0.26, 0.46, isRingZone) + 0.14 * fract(aSeed * 5.3);
       return cCol * coreGain;
     }
@@ -549,9 +650,13 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       return aColor;
     }
     if (shapeId < 2.5) {
-      vec3 galCyan = vec3(0.45, 0.84, 1.0);
-      vec3 galGold = vec3(1.0, 0.82, 0.48);
-      return mix(aColor * 1.05, mix(galCyan, galGold, fract(aSeed * 7.3)) * 0.58, 0.48);
+      // 2 = MERRY CHRISTMAS luminous gold & festive emerald gradient
+      vec3 merryGold = vec3(1.0, 0.84, 0.46);
+      vec3 merryMint = vec3(0.24, 0.84, 0.60);
+      vec3 merryPearl = vec3(1.0, 0.96, 0.86);
+      vec3 mCol = mix(merryMint, merryGold, smoothstep(0.15, 0.88, aSeed));
+      if (aSeed > 0.86) mCol = merryPearl;
+      return mCol * (0.42 + 0.24 * fract(aSeed * 6.3));
     }
     if (shapeId < 3.5) {
       vec3 roseA = vec3(1.0, 0.34, 0.56);
@@ -561,13 +666,28 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       if (aSeed > 0.84) hCol = champGold;
       return hCol * (0.42 + 0.28 * fract(aSeed * 5.7));
     }
-    // 4 = dendritic glacial crystal snowflake
-    vec3 iceA = vec3(0.54, 0.86, 1.0);
-    vec3 iceB = vec3(0.92, 0.97, 1.0);
-    vec3 iceViolet = vec3(0.76, 0.74, 1.0);
-    vec3 fCol = mix(iceA, iceB, fract(aSeed * 9.3));
-    if (aSeed > 0.86) fCol = iceViolet;
-    return fCol * (0.42 + 0.30 * fract(aSeed * 6.1));
+    if (shapeId < 4.5) {
+      // 4 = dendritic glacial crystal snowflake
+      vec3 iceA = vec3(0.54, 0.86, 1.0);
+      vec3 iceB = vec3(0.92, 0.97, 1.0);
+      vec3 iceViolet = vec3(0.76, 0.74, 1.0);
+      vec3 fCol = mix(iceA, iceB, fract(aSeed * 9.3));
+      if (aSeed > 0.86) fCol = iceViolet;
+      return fCol * (0.42 + 0.30 * fract(aSeed * 6.1));
+    }
+    // 5 = Christmas wreath: lush evergreen ring, crimson top bow & holly berries, golden fairy sparkles, snow flecks
+    vec3 pineDeep = vec3(0.08, 0.36, 0.24);
+    vec3 pineLush = vec3(0.20, 0.76, 0.50);
+    vec3 bowCrimson = vec3(1.0, 0.26, 0.40);
+    vec3 fairyGold = vec3(1.0, 0.82, 0.44);
+    vec3 snowWhite = vec3(0.96, 0.98, 1.0);
+    if (aWreath.y > 4.92 && abs(aWreath.x) < 0.72) {
+      return bowCrimson * (0.64 + 0.18 * aSeed);
+    }
+    if (aSeed > 0.88) return bowCrimson * 0.72;
+    if (aSeed > 0.79) return fairyGold * 0.64;
+    if (aSeed < 0.08) return snowWhite * 0.48;
+    return mix(pineLush, pineDeep, min(1.0, aSeed * 1.6)) * (0.36 + 0.22 * abs(sin(aWreath.y * 2.2)));
   }
 
   void main() {
@@ -653,12 +773,12 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       float localDelay = aSeed * 0.14 + heightNorm * 0.08;
       float b = clamp((uBloom - localDelay * 0.55) / max(0.25, 1.0 - localDelay * 0.55), 0.0, 1.0);
 
-      // Phase 1 (0 -> 0.34): Explosive radial & spiral burst out of singularity into expansive nebula
+      // Phase 1 (0 -> 0.34): Explosive radial & spiral burst out of singularity into expansive stardust cloud
       float burstT = smoothstep(0.0, 0.36, b);
       float burstEase = 1.0 - pow(1.0 - burstT, 2.8);
-      vec3 burstCloud = mix(uSingularity, aShapeA * vec3(0.82, 0.92, 0.82) + vec3(0.0, 0.25, 0.0), burstEase);
+      vec3 burstCloud = mix(uSingularity, evalBurstCloudPos(aSeed), burstEase);
 
-      // Phase 2 (0.24 -> 1.0): Graceful spiraling convergence from nebula into active target shape
+      // Phase 2 (0.24 -> 1.0): Graceful spiraling convergence from burst cloud into active target shape
       float settleRaw = smoothstep(0.24, 1.0, b);
       float settleEase = settleRaw * settleRaw * (3.0 - 2.0 * settleRaw);
       vec3 basePos = mix(burstCloud, targetPos, settleEase);
@@ -669,21 +789,20 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       vec3 relCenter = basePos - uSingularity;
       p = uSingularity + rotateYVec(relCenter, twist);
 
-      // Check how much we are in core (0) or galaxy (2) mode for breathing & alpha calibration
       float coreWeight = mix(
         uFromShape < 0.5 ? 1.0 : 0.0,
         uToShape < 0.5 ? 1.0 : 0.0,
         mEase
       );
-      float galaxyWeight = mix(
+      float merryWeight = mix(
         (uFromShape > 1.5 && uFromShape < 2.5) ? 1.0 : 0.0,
         (uToShape > 1.5 && uToShape < 2.5) ? 1.0 : 0.0,
         mEase
       );
 
-      // Gentle ambient breathing motion once settled
+      // Gentle ambient breathing motion once settled (keep typography extra crisp)
       float settleWeight = smoothstep(0.65, 1.0, uBloom);
-      float amp = (0.012 + 0.075 * galaxyWeight + 0.018 * coreWeight) * settleWeight;
+      float amp = (0.012 + 0.016 * coreWeight) * settleWeight * (1.0 - merryWeight * 0.6);
       p.x += sin(uTime * 0.52 + aSeed * 41.0) * amp;
       p.y += cos(uTime * 0.44 + aSeed * 23.0) * amp * 1.15;
       p.z += sin(uTime * 0.58 + aSeed * 13.0) * amp;
@@ -729,7 +848,7 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
       float coreRadial = length(aCore - uSingularity);
       float coreAlphaAtten = mix(1.0, mix(0.62, 0.94, smoothstep(0.95, 1.55, coreRadial)), coreWeight);
       modeAlpha = smoothstep(0.0, 0.08, uBloom) * coreAlphaAtten * (1.0 + 0.65 * interactionGlow);
-      sizeBoost = (1.0 + birthFlash * 0.45) * mix(1.0, 0.88, coreWeight) * mix(1.0, 0.78, galaxyWeight);
+      sizeBoost = (1.0 + birthFlash * 0.45) * mix(1.0, 0.88, coreWeight) * mix(1.0, 0.78, merryWeight);
     }
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -813,9 +932,9 @@ export class NebulaChristmasTree3D {
 
   private readonly targetPointer = new THREE.Vector3(0, 3.05, 0);
   private targetPointerOn = 0;
-  private activeShape: NebulaShapeId = 'tree';
-  private fromShapeIdx = NEBULA_SHAPE_INDEX.tree;
-  private toShapeIdx = NEBULA_SHAPE_INDEX.tree;
+  private activeShape: NebulaShapeId = 'core';
+  private fromShapeIdx = NEBULA_SHAPE_INDEX.core;
+  private toShapeIdx = NEBULA_SHAPE_INDEX.core;
   private shapeMix = 1;
   private currentTime = 0;
 
@@ -827,12 +946,13 @@ export class NebulaChristmasTree3D {
     this.particleCount = data.count;
 
     this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(data.aTree.slice(), 3));
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(data.aCore.slice(), 3));
     this.geometry.setAttribute('aCore', new THREE.BufferAttribute(data.aCore, 3));
     this.geometry.setAttribute('aTree', new THREE.BufferAttribute(data.aTree, 3));
-    this.geometry.setAttribute('aShapeA', new THREE.BufferAttribute(data.aShapeA, 3));
+    this.geometry.setAttribute('aMerry', new THREE.BufferAttribute(data.aMerry, 3));
     this.geometry.setAttribute('aHeart', new THREE.BufferAttribute(data.aHeart, 3));
     this.geometry.setAttribute('aFlake', new THREE.BufferAttribute(data.aFlake, 3));
+    this.geometry.setAttribute('aWreath', new THREE.BufferAttribute(data.aWreath, 3));
     this.geometry.setAttribute('aRealPos', new THREE.BufferAttribute(data.aTree.slice(), 3));
     this.geometry.setAttribute('aRealColor', new THREE.BufferAttribute(data.aColor.slice(), 3));
     this.geometry.setAttribute('aColor', new THREE.BufferAttribute(data.aColor, 3));
@@ -848,8 +968,8 @@ export class NebulaChristmasTree3D {
       uBloom: { value: 0 },
       uInNebula: { value: 0 },
       uVisibility: { value: 0 },
-      uFromShape: { value: NEBULA_SHAPE_INDEX.tree },
-      uToShape: { value: NEBULA_SHAPE_INDEX.tree },
+      uFromShape: { value: NEBULA_SHAPE_INDEX.core },
+      uToShape: { value: NEBULA_SHAPE_INDEX.core },
       uShapeMix: { value: 1 },
       uSingularity: { value: NEBULA_SINGULARITY_CENTER.clone() },
       uPointer: { value: new THREE.Vector3(0, 3.05, 0) },
@@ -1185,7 +1305,7 @@ export class NebulaChristmasTree3D {
     if (input.shape) {
       this.setShape(input.shape);
     } else if (typeof input.spread === 'number' && Number.isFinite(input.spread)) {
-      this.setShape(input.spread > 0.5 ? 'galaxy' : 'tree');
+      this.setShape(input.spread > 0.5 ? 'merry' : 'core');
     }
     if (input.handPos) {
       this.uniforms.uHandPos.value.set(input.handPos.x, input.handPos.y, input.handPos.z);
@@ -1272,9 +1392,18 @@ export class NebulaChristmasTree3D {
       (this.targetPointerOn - this.uniforms.uPointerOn.value) * Math.min(1, Math.max(0.01, dt) * 8);
 
     // Gentle stately rotation of the settled 26,000-particle sculpture
+    // Keep MERRY typography facing front-ish (gentle subtle sway) so words always stay readable!
     if (inNebula) {
       const spinFactor = THREE.MathUtils.smoothstep(bloomProgress, 0.45, 1.0);
-      this.points.rotation.y += dt * 0.14 * spinFactor;
+      if (this.activeShape === 'merry') {
+        const targetYaw = Math.sin(elapsedTime * 0.45) * 0.16;
+        // Shortest-angle glide toward front readability
+        let diff = ((targetYaw - this.points.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        this.points.rotation.y += diff * Math.min(1, Math.max(0.01, dt) * 2.8);
+      } else {
+        this.points.rotation.y += dt * 0.14 * spinFactor;
+      }
     } else {
       this.points.rotation.y = 0;
     }

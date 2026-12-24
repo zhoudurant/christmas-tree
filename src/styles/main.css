@@ -1066,6 +1066,11 @@ body {
   transform: scale(0.96);
 }
 
+.nebula-enter-btn.is-authorizing {
+  opacity: 0.82;
+  cursor: wait;
+}
+
 .nebula-enter-btn:focus-visible {
   outline: none;
   box-shadow:
@@ -1679,10 +1684,10 @@ body {
 
   .nebula-gesture-legend {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    width: calc(100vw - 20px);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    width: calc(100vw - 16px);
     max-width: 440px;
-    gap: 4px;
+    gap: 3px;
     padding: 5px;
     border-radius: 18px;
     bottom: max(10px, calc(env(safe-area-inset-bottom) + 8px));
@@ -1694,27 +1699,27 @@ body {
     justify-content: center;
     min-width: 0;
     width: 100%;
-    padding: 7px 2px;
+    padding: 7px 1px;
     gap: 3px;
-    border-radius: 13px;
+    border-radius: 12px;
   }
 
   .legend-emoji {
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1;
   }
 
   .legend-shape {
-    font-size: 11px;
+    font-size: 10px;
     line-height: 1.15;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.01em;
   }
 }
 
 @media (max-width: 360px) {
   .nebula-gesture-legend {
-    width: calc(100vw - 12px);
-    gap: 3px;
+    width: calc(100vw - 10px);
+    gap: 2px;
     padding: 4px;
   }
 
@@ -1723,7 +1728,7 @@ body {
   }
 
   .legend-shape {
-    font-size: 10px;
+    font-size: 9px;
   }
 }
 

@@ -29,7 +29,6 @@ import {
 } from './glbTreeLoader';
 import { createHolidayMaterialPalette } from './materials';
 import {
-  NEBULA_SINGULARITY_CENTER,
   NebulaChristmasTree3D,
   type NebulaGestureFieldInput,
   type NebulaShapeId,
@@ -175,11 +174,6 @@ export class ChristmasTree3DStage {
   private readonly particles = new ParticleSystem3D();
   private readonly nebulaTree: NebulaChristmasTree3D;
   private readonly snowCrystal: SnowCrystal3D = createSnowCrystal3D();
-  private readonly nebulaRaycaster = new THREE.Raycaster();
-  private readonly nebulaPointerNdc = new THREE.Vector2();
-  private readonly nebulaInteractionPlane = new THREE.Plane();
-  private readonly nebulaPlaneNormal = new THREE.Vector3();
-  private readonly nebulaHitPoint = new THREE.Vector3();
   private visualGather = 0;
   private visualNebulaFade = 0;
   private nebulaOrbitFree = false;
@@ -835,25 +829,10 @@ export class ChristmasTree3DStage {
     this.cameraRig.idleSinceOrbitSec = 0;
   }
 
-  private updateNebulaPointerFromClient(clientX: number, clientY: number, active: boolean): void {
-    // Keep pristine sculpted shapes (tree / flake / core / heart) free from cursor-push warping;
-    // reserve interactive particle ripple exclusively for the expansive spiral galaxy.
-    if (!this.nebulaOrbitFree || !active || this.nebulaTree.getActiveShape() !== 'galaxy') {
-      this.nebulaTree.setPointerWorld(null, false);
-      return;
-    }
-    const width = Math.max(1, window.innerWidth);
-    const height = Math.max(1, window.innerHeight);
-    this.nebulaPointerNdc.set((clientX / width) * 2 - 1, -(clientY / height) * 2 + 1);
-    this.nebulaRaycaster.setFromCamera(this.nebulaPointerNdc, this.camera);
-    this.camera.getWorldDirection(this.nebulaPlaneNormal).negate();
-    this.nebulaInteractionPlane.setFromNormalAndCoplanarPoint(
-      this.nebulaPlaneNormal,
-      NEBULA_SINGULARITY_CENTER,
-    );
-    if (this.nebulaRaycaster.ray.intersectPlane(this.nebulaInteractionPlane, this.nebulaHitPoint)) {
-      this.nebulaTree.setPointerWorld(this.nebulaHitPoint, true);
-    }
+  private updateNebulaPointerFromClient(_clientX: number, _clientY: number, _active: boolean): void {
+    // Keep all 6 sculpted nebula formations geometrically pristine (no cursor-push warping);
+    // single-finger/mouse drag & hand movement smoothly rotate the 3D sculpture 360°.
+    this.nebulaTree.setPointerWorld(null, false);
   }
 
   public setSnowCrystalTransition(
@@ -1025,9 +1004,9 @@ export class ChristmasTree3DStage {
     this.lastPhaseInRender = state.phase;
 
     if (enteringNebulaNow) {
-      this.nebulaTree.setShape('tree', true);
+      this.nebulaTree.setShape('core', true);
       this.nebulaTree.triggerShockwaveAtSingularity();
-      // Gently re-center camera framing for the centered 26,000-particle Christmas tree
+      // Gently re-center camera framing for the centered 26,000-particle Star-Core & nebula shapes
       this.customCameraFocus = null;
       this.activeFocusPreset = null;
       this.cameraRig.targetPan = { x: 0, y: 0, z: 0 };

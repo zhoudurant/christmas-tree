@@ -1,6 +1,6 @@
 import { OneEuroFilter, type OneEuroOptions } from './oneEuro';
 
-export type HandGestureLabel = 'none' | 'fist' | 'five' | 'point' | 'two' | 'heart';
+export type HandGestureLabel = 'none' | 'fist' | 'five' | 'point' | 'two' | 'heart' | 'circle';
 export type GestureFsmState = 'IDLE' | 'CANDIDATE' | 'ACTIVE' | 'COOLDOWN';
 
 export interface HandLandmarkPoint {
@@ -266,7 +266,12 @@ export function classifyHandLandmarks(
   const indexDip = landmarks[7]!;
   const indexTip = landmarks[8]!;
   const middleMcp = landmarks[9]!;
+  const middlePip = landmarks[10]!;
+  const middleDip = landmarks[11]!;
   const middleTip = landmarks[12]!;
+  const ringMcp = landmarks[13]!;
+  const ringPip = landmarks[14]!;
+  const ringDip = landmarks[15]!;
   const ringTip = landmarks[16]!;
   const pinkyMcp = landmarks[17]!;
 
@@ -338,10 +343,42 @@ export function classifyHandLandmarks(
   }
 
   const isFingerHeart = backThreeCurled && elevatedAboveFist2d && crossed2d && verified3d;
-  // Classic 👌 OK pose (thumb+index pinch with middle+ring extended) is explicitly ignored per user preference
-  const isOkPoseIgnored = pinchD < 0.48 && ext[1] && ext[2];
 
-  const thumbUp = thumbSpread && !isFingerHeart && !isOkPoseIgnored;
+  // Full-hand hollow O-circle gesture (⭕ 圆圈 -> 花环):
+  // All 4 fingertips curve forward together to touch thumb tip, forming a large open O-ring
+  // cavity (dist(indexPip, thumbIp) > 0.50, mid/ring PIP arch > 85°, tips projected outward from MCP).
+  // Cleanly disjoint from both closed fist (collapsed cavity & tucked tips) and finger-heart (back-3 curled).
+  const t4m12 = dist2d(thumbTip, middleTip, ax) / sc;
+  const t4r16 = dist2d(thumbTip, ringTip, ax) / sc;
+  const i8m12 = dist2d(indexTip, middleTip, ax) / sc;
+  const loopDiamPipIp = dist2d(indexPip, thumbIp, ax) / sc;
+  const loopDiamPipMcp = dist2d(indexPip, thumbMcp, ax) / sc;
+  const midPipAng = angleDeg(middleMcp, middlePip, middleDip, ax);
+  const rngPipAng = angleDeg(ringMcp, ringPip, ringDip, ax);
+  const midTipFromMcp = dist2d(middleTip, middleMcp, ax) / sc;
+  const isCircleGesture =
+    !isFingerHeart &&
+    !ext[0] &&
+    !ext[1] &&
+    !ext[2] &&
+    !ext[3] &&
+    pinchD < 0.44 &&
+    t4m12 < 0.44 &&
+    t4r16 < 0.48 &&
+    i8m12 < 0.36 &&
+    loopDiamPipIp > 0.5 &&
+    loopDiamPipMcp > 0.58 &&
+    midPipAng > 85 &&
+    rngPipAng > 85 &&
+    midTipFromMcp > 0.54 &&
+    midW > 1.08 &&
+    thumbW > 1.02 &&
+    idxW > 1.08;
+
+  // Classic 👌 OK pose (pinch + middle/ring straight) is explicitly ignored so it never triggers heart/circle
+  const isOkPoseIgnored = !isFingerHeart && !isCircleGesture && pinchD < 0.48 && ext[1] && ext[2];
+
+  const thumbUp = thumbSpread && !isFingerHeart && !isCircleGesture && !isOkPoseIgnored;
   const extCount = ext.filter(Boolean).length;
 
   let label: HandGestureLabel = 'none';
@@ -350,6 +387,9 @@ export function classifyHandLandmarks(
   if (isFingerHeart) {
     label = 'heart';
     conf = distalSegDist2d < 0.08 ? 0.91 : 0.85;
+  } else if (isCircleGesture) {
+    label = 'circle';
+    conf = 0.9;
   } else if (isOkPoseIgnored) {
     label = 'none';
     conf = 0.2;
@@ -386,11 +426,12 @@ export function classifyHandLandmarks(
 
 export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   none: '等待手势…',
-  two: '✌️ 银河',
+  two: '✌️ MERRY',
   fist: '✊ 星核',
   five: '🖐 圣诞树',
   heart: '🫰 爱心',
   point: '☝️ 雪花',
+  circle: '⭕ 花环',
 };
 
 /**
