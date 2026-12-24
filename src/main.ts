@@ -712,13 +712,13 @@ async function bootstrap(): Promise<void> {
     }
     gestureActiveFistGather = false;
 
-    // 2. At singularity_ready, opening palm (five) wakes the 26,000-particle Christmas tree directly!
+    // 2. At singularity_ready, opening palm (five) or finger-heart wakes the 26,000-particle nebula directly!
     if (state.phase === 'singularity_ready') {
-      if (out.label === 'five' || out.label === 'pinch' || out.label === 'ok') {
+      if (out.label === 'five' || out.label === 'heart') {
         sound.unlock();
         syncMuteButton();
         if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('星云已唤醒 · 握拳星核 / 张开圣诞树', 2800);
+          showGestureToast('星云已唤醒 · 握拳星核 / 张开圣诞树 / 比心爱心', 2800);
         }
       }
       lastGestureHandCx = null;
@@ -727,7 +727,7 @@ async function bootstrap(): Promise<void> {
 
     // 3. Inside 26,000-particle nebula mode:
     //    ✊ fist -> core (星核), 🖐 five -> tree (圣诞树), ✌️ two -> galaxy (旋涡银河),
-    //    👌 ok/pinch -> heart (立体爱心), ☝️ point -> flake (冰晶雪花)
+    //    🫰 heart (single-hand finger heart) -> heart (立体爱心), ☝️ point -> flake (冰晶雪花)
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
       const useTip = out.label === 'point';
       const nx = useTip ? out.tipX : out.cx;
@@ -781,7 +781,7 @@ async function bootstrap(): Promise<void> {
           curl: 1.1,
           triggerPulseAt: canPulse ? worldHandPos : null,
         });
-      } else if (out.label === 'ok' || out.label === 'pinch') {
+      } else if (out.label === 'heart') {
         if (lastNebulaShapeAttr !== 'heart') syncNebulaShapeUi('heart');
         const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
         if (canPulse) lastGesturePulseMs = now;

@@ -1,12 +1,19 @@
 import { OneEuroFilter, type OneEuroOptions } from './oneEuro';
 
-export type HandGestureLabel = 'none' | 'fist' | 'five' | 'point' | 'two' | 'pinch' | 'ok';
+export type HandGestureLabel = 'none' | 'fist' | 'five' | 'point' | 'two' | 'heart';
 export type GestureFsmState = 'IDLE' | 'CANDIDATE' | 'ACTIVE' | 'COOLDOWN';
 
 export interface HandLandmarkPoint {
   readonly x: number;
   readonly y: number;
   readonly z?: number;
+}
+
+export interface ClassifyHandOptions {
+  /** Video width / height so normalized (x, y) distances & angles stay isotropic across portrait/landscape. */
+  readonly aspectRatio?: number;
+  /** Optional MediaPipe metric 3D worldLandmarks (meters) for depth-verified finger-heart crossing. */
+  readonly worldLandmarks?: readonly HandLandmarkPoint[] | null;
 }
 
 export interface ClassifiedHandSample {
@@ -70,14 +77,23 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function dist2d(a: HandLandmarkPoint, b: HandLandmarkPoint): number {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+function dist2d(a: HandLandmarkPoint, b: HandLandmarkPoint, aspectX = 1): number {
+  return Math.hypot((a.x - b.x) * aspectX, a.y - b.y);
 }
 
-function angleDeg(a: HandLandmarkPoint, b: HandLandmarkPoint, c: HandLandmarkPoint): number {
-  const abx = a.x - b.x;
+function dist3d(a: HandLandmarkPoint, b: HandLandmarkPoint): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+}
+
+function angleDeg(
+  a: HandLandmarkPoint,
+  b: HandLandmarkPoint,
+  c: HandLandmarkPoint,
+  aspectX = 1,
+): number {
+  const abx = (a.x - b.x) * aspectX;
   const aby = a.y - b.y;
-  const cbx = c.x - b.x;
+  const cbx = (c.x - b.x) * aspectX;
   const cby = c.y - b.y;
   const denom = Math.hypot(abx, aby) * Math.hypot(cbx, cby);
   if (denom < 1e-6) return 180;
@@ -85,13 +101,141 @@ function angleDeg(a: HandLandmarkPoint, b: HandLandmarkPoint, c: HandLandmarkPoi
   return (Math.acos(cos) * 180) / Math.PI;
 }
 
+/** Exact shortest 2D distance between segments p1->p2 and q1->q2 (0 when crossing). */
+function segmentDist2d(
+  p1: HandLandmarkPoint,
+  p2: HandLandmarkPoint,
+  q1: HandLandmarkPoint,
+  q2: HandLandmarkPoint,
+  aspectX = 1,
+): number {
+  const p1x = p1.x * aspectX;
+  const p1y = p1.y;
+  const p2x = p2.x * aspectX;
+  const p2y = p2.y;
+  const q1x = q1.x * aspectX;
+  const q1y = q1.y;
+  const q2x = q2.x * aspectX;
+  const q2y = q2.y;
+
+  const cross = (ox: number, oy: number, ax: number, ay: number, bx: number, by: number): number =>
+    (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+  const c1 = cross(p1x, p1y, p2x, p2y, q1x, q1y);
+  const c2 = cross(p1x, p1y, p2x, p2y, q2x, q2y);
+  const c3 = cross(q1x, q1y, q2x, q2y, p1x, p1y);
+  const c4 = cross(q1x, q1y, q2x, q2y, p2x, p2y);
+  if (c1 * c2 <= 0 && c3 * c4 <= 0) {
+    // Exclude collinear non-overlapping boxes
+    if (
+      Math.max(p1x, p2x) >= Math.min(q1x, q2x) &&
+      Math.max(q1x, q2x) >= Math.min(p1x, p2x) &&
+      Math.max(p1y, p2y) >= Math.min(q1y, q2y) &&
+      Math.max(q1y, q2y) >= Math.min(p1y, p2y)
+    ) {
+      return 0;
+    }
+  }
+
+  const ptSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 < 1e-9 ? 0 : clamp01(((px - ax) * dx + (py - ay) * dy) / l2);
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+
+  return Math.min(
+    ptSeg(p1x, p1y, q1x, q1y, q2x, q2y),
+    ptSeg(p2x, p2y, q1x, q1y, q2x, q2y),
+    ptSeg(q1x, q1y, p1x, p1y, p2x, p2y),
+    ptSeg(q2x, q2y, p1x, p1y, p2x, p2y),
+  );
+}
+
+/** Exact shortest 3D Euclidean distance between segments p1->p2 and q1->q2 in metric world space. */
+function segmentDist3d(
+  p1: HandLandmarkPoint,
+  p2: HandLandmarkPoint,
+  q1: HandLandmarkPoint,
+  q2: HandLandmarkPoint,
+): number {
+  const ux = p2.x - p1.x;
+  const uy = p2.y - p1.y;
+  const uz = (p2.z ?? 0) - (p1.z ?? 0);
+  const vx = q2.x - q1.x;
+  const vy = q2.y - q1.y;
+  const vz = (q2.z ?? 0) - (q1.z ?? 0);
+  const wx = p1.x - q1.x;
+  const wy = p1.y - q1.y;
+  const wz = (p1.z ?? 0) - (q1.z ?? 0);
+
+  const a = ux * ux + uy * uy + uz * uz;
+  const b = ux * vx + uy * vy + uz * vz;
+  const c = vx * vx + vy * vy + vz * vz;
+  const d = ux * wx + uy * wy + uz * wz;
+  const e = vx * wx + vy * wy + vz * wz;
+  const D = a * c - b * b;
+
+  let sN: number;
+  let sD = D;
+  let tN: number;
+  let tD = D;
+
+  if (D < 1e-8) {
+    sN = 0;
+    sD = 1;
+    tN = e;
+    tD = c;
+  } else {
+    sN = b * e - c * d;
+    tN = a * e - b * d;
+    if (sN < 0) {
+      sN = 0;
+      tN = e;
+      tD = c;
+    } else if (sN > sD) {
+      sN = sD;
+      tN = e + b;
+      tD = c;
+    }
+  }
+
+  if (tN < 0) {
+    tN = 0;
+    if (-d < 0) {
+      sN = 0;
+    } else if (-d > a) {
+      sN = sD;
+    } else {
+      sN = -d;
+      sD = a;
+    }
+  } else if (tN > tD) {
+    tN = tD;
+    if (-d + b < 0) {
+      sN = 0;
+    } else if (-d + b > a) {
+      sN = sD;
+    } else {
+      sN = -d + b;
+      sD = a;
+    }
+  }
+
+  const sc = Math.abs(sN) < 1e-8 ? 0 : sN / sD;
+  const tc = Math.abs(tN) < 1e-8 ? 0 : tN / tD;
+  return Math.hypot(wx + sc * ux - tc * vx, wy + sc * uy - tc * vy, wz + sc * uz - tc * vz);
+}
+
 /**
- * Pure geometric hand gesture classifier from 21 MediaPipe HandLandmarker normalized landmarks.
+ * Pure geometric hand gesture classifier from 21 MediaPipe HandLandmarker normalized landmarks
+ * (plus optional aspect-ratio correction and metric 3D worldLandmarks).
  * Mirrors X (`1 - x`) so moving your right hand right moves the 3D force field right.
  */
 export function classifyHandLandmarks(
   landmarks: readonly HandLandmarkPoint[],
   timestampMs: number,
+  options: ClassifyHandOptions = {},
 ): ClassifiedHandSample {
   if (landmarks.length < 21) {
     return {
@@ -107,19 +251,28 @@ export function classifyHandLandmarks(
     };
   }
 
+  const rawAspect = options.aspectRatio;
+  const ax = typeof rawAspect === 'number' && Number.isFinite(rawAspect) && rawAspect > 0.2 && rawAspect < 5
+    ? rawAspect
+    : 1;
+
   const wrist = landmarks[0]!;
   const thumbCmc = landmarks[1]!;
   const thumbMcp = landmarks[2]!;
   const thumbIp = landmarks[3]!;
   const thumbTip = landmarks[4]!;
   const indexMcp = landmarks[5]!;
-  const middleMcp = landmarks[9]!;
-  const pinkyMcp = landmarks[17]!;
+  const indexPip = landmarks[6]!;
+  const indexDip = landmarks[7]!;
   const indexTip = landmarks[8]!;
+  const middleMcp = landmarks[9]!;
+  const middleTip = landmarks[12]!;
+  const ringTip = landmarks[16]!;
+  const pinkyMcp = landmarks[17]!;
 
-  // Robust palm reference scale (wrist->middle MCP & index->pinky width)
-  const palmLen = dist2d(wrist, middleMcp);
-  const palmWidth = dist2d(indexMcp, pinkyMcp);
+  // Robust aspect-corrected palm reference scale (wrist->middle MCP & index->pinky width)
+  const palmLen = dist2d(wrist, middleMcp, ax);
+  const palmWidth = dist2d(indexMcp, pinkyMcp, ax);
   const sc = Math.max(0.04, Math.max(palmLen, palmWidth));
 
   // Four non-thumb fingers: [MCP, PIP, DIP, TIP]
@@ -135,36 +288,71 @@ export function classifyHandLandmarks(
     const pip = landmarks[pipIdx]!;
     const dip = landmarks[dipIdx]!;
     const tip = landmarks[tipIdx]!;
-    const tipDist = dist2d(tip, wrist);
-    const pipDist = dist2d(pip, wrist);
-    const straighten = angleDeg(mcp, pip, dip);
+    const tipDist = dist2d(tip, wrist, ax);
+    const pipDist = dist2d(pip, wrist, ax);
+    const straighten = angleDeg(mcp, pip, dip, ax);
     return tipDist > pipDist * 1.12 && tipDist / sc > 1.25 && straighten > 132;
   });
 
-  const pinchD = dist2d(thumbTip, indexTip) / sc;
-  const thumbAway = dist2d(thumbTip, pinkyMcp) / sc;
-  const thumbStraight = dist2d(thumbTip, wrist) / Math.max(1e-4, dist2d(thumbIp, wrist)) > 1.16;
-  const thumbAng = angleDeg(thumbCmc, thumbMcp, thumbTip);
-  const thumbSpread =
-    thumbAway > 0.92 || (thumbStraight && thumbAng > 142 && dist2d(thumbTip, middleMcp) / sc > 0.72);
+  const pinchD = dist2d(thumbTip, indexTip, ax) / sc;
+  const thumbW = dist2d(thumbTip, wrist, ax) / sc;
+  const idxW = dist2d(indexTip, wrist, ax) / sc;
+  const idxPipW = dist2d(indexPip, wrist, ax) / sc;
+  const midW = dist2d(middleTip, wrist, ax) / sc;
+  const rngW = dist2d(ringTip, wrist, ax) / sc;
 
-  // Pinch: thumb & index tips touch while neither is curled deep into the palm (excludes fist)
-  const pinching =
-    pinchD < 0.52 &&
-    dist2d(thumbTip, wrist) / sc > 0.85 &&
-    dist2d(indexTip, wrist) / sc > 0.98;
-  const thumbUp = thumbSpread && !pinching;
+  const thumbAway = dist2d(thumbTip, pinkyMcp, ax) / sc;
+  const thumbStraight =
+    dist2d(thumbTip, wrist, ax) / Math.max(1e-4, dist2d(thumbIp, wrist, ax)) > 1.16;
+  const thumbAng = angleDeg(thumbCmc, thumbMcp, thumbTip, ax);
+  const thumbSpread =
+    thumbAway > 0.92 ||
+    (thumbStraight && thumbAng > 142 && dist2d(thumbTip, middleMcp, ax) / sc > 0.72);
+
+  // Single-hand Korean finger-heart (🫰 比心):
+  // 1) Back three fingers curled tightly into palm (strictly rejects 👌 OK & ✌️ two & 🖐 five);
+  // 2) Both thumb & index project clearly outward above curled middle fingertip (rejects ✊ fist with thumb over index);
+  // 3) Distal phalanges (thumb 3->4 and index 6->8) cross or touch closely, verified in 3D world space when available.
+  const backThreeCurled = !ext[1] && !ext[2] && !ext[3] && midW < 1.38 && rngW < 1.32;
+  const elevatedAboveFist2d =
+    thumbW > Math.max(1.18, midW + 0.25) &&
+    idxW > Math.max(1.22, midW + 0.24) &&
+    idxW > idxPipW * 1.02;
+  const distalSegDist2d = segmentDist2d(thumbIp, thumbTip, indexPip, indexTip, ax) / sc;
+  const crossJointProxy2d = Math.min(
+    pinchD,
+    dist2d(thumbTip, indexDip, ax) / sc,
+    dist2d(indexTip, thumbIp, ax) / sc,
+  );
+  const crossed2d =
+    (distalSegDist2d < 0.2 && pinchD < 0.78) || (crossJointProxy2d < 0.42 && pinchD < 0.62);
+
+  let verified3d = true;
+  const wl = options.worldLandmarks;
+  if (wl && wl.length >= 21) {
+    const sc3 = Math.max(0.02, Math.max(dist3d(wl[0]!, wl[9]!), dist3d(wl[5]!, wl[17]!)));
+    const distalSegDist3d = segmentDist3d(wl[3]!, wl[4]!, wl[6]!, wl[8]!) / sc3;
+    const thumbAboveMid3d = (dist3d(wl[4]!, wl[0]!) - dist3d(wl[12]!, wl[0]!)) / sc3;
+    const idxAboveMid3d = (dist3d(wl[8]!, wl[0]!) - dist3d(wl[12]!, wl[0]!)) / sc3;
+    verified3d = distalSegDist3d < 0.28 && thumbAboveMid3d > 0.22 && idxAboveMid3d > 0.18;
+  }
+
+  const isFingerHeart = backThreeCurled && elevatedAboveFist2d && crossed2d && verified3d;
+  // Classic 👌 OK pose (thumb+index pinch with middle+ring extended) is explicitly ignored per user preference
+  const isOkPoseIgnored = pinchD < 0.48 && ext[1] && ext[2];
+
+  const thumbUp = thumbSpread && !isFingerHeart && !isOkPoseIgnored;
   const extCount = ext.filter(Boolean).length;
 
   let label: HandGestureLabel = 'none';
   let conf = 0.35;
 
-  if (pinching && ext[1] && ext[2] && ext[3]) {
-    label = 'ok';
-    conf = 0.88;
-  } else if (pinching) {
-    label = 'pinch';
-    conf = 0.82;
+  if (isFingerHeart) {
+    label = 'heart';
+    conf = distalSegDist2d < 0.08 ? 0.91 : 0.85;
+  } else if (isOkPoseIgnored) {
+    label = 'none';
+    conf = 0.2;
   } else if (extCount === 4 && thumbUp) {
     label = 'five';
     conf = 0.86;
@@ -201,8 +389,7 @@ export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   fist: '✊ 握拳 · 星核形态',
   five: '🖐 张开 · 圣诞树形态',
   two: '✌️ 比耶 · 旋涡银河',
-  pinch: '👌 捏合 · 立体爱心',
-  ok: '👌 OK · 立体爱心',
+  heart: '🫰 比心 · 立体爱心',
   point: '☝️ 单指 · 冰晶雪花',
 };
 

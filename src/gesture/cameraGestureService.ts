@@ -31,7 +31,10 @@ interface HandLandmarkerLike {
   detectForVideo(
     video: HTMLVideoElement,
     timestampMs: number,
-  ): { landmarks?: ReadonlyArray<ReadonlyArray<HandLandmarkPoint>> };
+  ): {
+    landmarks?: ReadonlyArray<ReadonlyArray<HandLandmarkPoint>>;
+    worldLandmarks?: ReadonlyArray<ReadonlyArray<HandLandmarkPoint>>;
+  };
   close(): void;
 }
 
@@ -223,7 +226,7 @@ export class CameraGestureService {
 
     this.lastDetectMs = 0;
     this.lastVideoTime = -1;
-    this.setStatus('running', '手势识别已开启 · 张手散开 / 握拳成树');
+    this.setStatus('running', '手势识别已开启 · 五指圣诞树 / 握拳星核 / 比心爱心');
     this.badgeEl.textContent = GESTURE_LABELS_ZH.none;
     this.scheduleLoop();
     return true;
@@ -303,7 +306,7 @@ export class CameraGestureService {
         ? '#7ce6ff'
         : label === 'fist'
           ? '#ffcf72'
-          : label === 'two' || label === 'ok' || label === 'pinch'
+          : label === 'two' || label === 'heart'
             ? '#ff9ecb'
             : '#8ef5c4';
 
@@ -349,7 +352,14 @@ export class CameraGestureService {
             const res = this.landmarker.detectForVideo(this.videoEl, now);
             const firstHand = res.landmarks?.[0];
             if (firstHand && firstHand.length >= 21) {
-              const sample = classifyHandLandmarks(firstHand, now);
+              const aspectRatio =
+                this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0
+                  ? this.videoEl.videoWidth / this.videoEl.videoHeight
+                  : 1;
+              const sample = classifyHandLandmarks(firstHand, now, {
+                aspectRatio,
+                worldLandmarks: res.worldLandmarks?.[0] ?? null,
+              });
               const out = this.controller.update(sample);
               this.drawLandmarks(firstHand, out.committed ? out.label : sample.label);
               this.badgeEl.textContent = GESTURE_LABELS_ZH[out.committed ? out.label : sample.label];
