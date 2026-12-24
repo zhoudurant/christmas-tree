@@ -12,7 +12,11 @@ import {
   CameraGestureService,
   type CameraGestureStatus,
 } from './gesture/cameraGestureService';
-import { GESTURE_LABELS_ZH, type GestureOutput } from './gesture/gestureController';
+import {
+  GESTURE_LABELS_ZH,
+  GestureZoomTracker,
+  type GestureOutput,
+} from './gesture/gestureController';
 import type { NebulaGestureFieldInput, NebulaShapeId } from './scene3d/nebulaTree3d';
 import { ChristmasTree3DStage } from './scene3d/scene3d';
 import {
@@ -658,6 +662,8 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const gestureZoomTracker = new GestureZoomTracker();
+
   const triggerNebulaAction = (action: NebulaAction): boolean => {
     if (!isModelReady || !hasEntered || isContextLost) return false;
     const res = applyNebulaAction(state, action);
@@ -666,6 +672,7 @@ async function bootstrap(): Promise<void> {
     if (action.kind === 'enter_nebula') {
       clearNebulaPromptTimer();
       setNebulaPromptOpen(false);
+      gestureZoomTracker.reset();
       // Enter nebula defaulting to Celestial Star-Core (星核) and guide user to clench fist ✊ first
       needsInitialFistGuide = true;
       gestureService.setIdlePrompt('请先握拳 ✊');
@@ -673,6 +680,7 @@ async function bootstrap(): Promise<void> {
       syncNebulaShapeUi('core');
     } else if (action.kind === 'exit_nebula') {
       needsInitialFistGuide = false;
+      gestureZoomTracker.reset();
       gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
       slider.reset();
       if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
@@ -692,6 +700,7 @@ async function bootstrap(): Promise<void> {
     if (!isModelReady || !hasEntered || isContextLost) return;
     isAwaitingCameraForNebula = false;
     needsInitialFistGuide = false;
+    gestureZoomTracker.reset();
     clearNebulaPromptTimer();
     setNebulaPromptOpen(false);
     gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
@@ -794,6 +803,7 @@ async function bootstrap(): Promise<void> {
     if (status === 'idle' || status === 'error') {
       lastGestureHandCx = null;
       lastGestureHandCy = null;
+      gestureZoomTracker.reset();
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
     }
     if (message) {
@@ -809,6 +819,7 @@ async function bootstrap(): Promise<void> {
     if (!out.committed) {
       lastGestureHandCx = null;
       lastGestureHandCy = null;
+      gestureZoomTracker.reset();
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
       return;
     }
@@ -824,13 +835,15 @@ async function bootstrap(): Promise<void> {
       }
       lastGestureHandCx = null;
       lastGestureHandCy = null;
+      gestureZoomTracker.reset();
       return;
     }
 
     // 2. Inside 26,000-particle nebula mode:
     //    ✌️ two -> merry (MERRY), ✊ fist -> core (星核, default), 🖐 five -> tree (圣诞树),
-    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花), 👌 circle -> wreath (花环).
-    //    All 6 shapes stay 100% geometrically pristine (ZERO particle warping) and rotate smoothly 360°.
+    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花), ⭕ circle -> wreath (花环).
+    //    All 6 shapes stay 100% geometrically pristine (ZERO particle warping), rotate smoothly 360°,
+    //    and zoom smoothly as hand moves closer (enlarge) or farther (shrink).
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
       const nx = out.label === 'point' ? out.tipX : out.cx;
       const ny = out.label === 'point' ? out.tipY : out.cy;
@@ -847,6 +860,12 @@ async function bootstrap(): Promise<void> {
       }
       lastGestureHandCx = nx;
       lastGestureHandCy = ny;
+
+      // Relative smooth hand-distance zoom (closer -> zoom in, farther -> zoom out; re-anchors on gesture switch)
+      const zoomMult = gestureZoomTracker.update(out);
+      if (zoomMult !== 1) {
+        stage.nudgeNebulaZoomFromGesture(zoomMult);
+      }
 
       if (out.label === 'fist') {
         if (needsInitialFistGuide) {

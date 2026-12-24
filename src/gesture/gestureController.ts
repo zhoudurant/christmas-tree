@@ -484,7 +484,7 @@ export class GestureController {
     this.tipXF = new OneEuroFilter({ minCutoff: 1.4, beta: 2.4, dCutoff: 1.2 });
     this.tipYF = new OneEuroFilter({ minCutoff: 1.4, beta: 2.4, dCutoff: 1.2 });
     this.pinchF = new OneEuroFilter({ minCutoff: 0.9, beta: 0.45, dCutoff: 1.0 });
-    this.palmF = new OneEuroFilter({ minCutoff: 0.6, beta: 0.3, dCutoff: 1.0 });
+    this.palmF = new OneEuroFilter({ minCutoff: 0.85, beta: 1.4, dCutoff: 1.1 });
   }
 
   public reset(): void {
@@ -615,5 +615,93 @@ export class GestureController {
 
     this.confEma += 0.25 * (0 - this.confEma);
     return this.snapshot(t, false, dropped);
+  }
+}
+
+export interface GestureZoomOptions {
+  /** Minimum valid normalized palm scale; readings below this reset tracking. */
+  readonly minPalm?: number;
+  /** Hysteresis deadzone in log-scale around anchor (~2.8% palm size change) to suppress idle breathing. */
+  readonly deadzoneLog?: number;
+  /** Max log-scale zoom increment applied per frame so brisk movement stays silky smooth. */
+  readonly maxStepLog?: number;
+  /** Single-frame log-scale spike threshold above which we silently re-anchor (e.g. hand flip/occlusion). */
+  readonly spikeResetLog?: number;
+  /** Sensitivity mapping palm log-ratio to camera distance multiplier (higher = faster zoom). */
+  readonly zoomGain?: number;
+}
+
+const DEFAULT_ZOOM_OPTS: Required<GestureZoomOptions> = {
+  minPalm: 0.045,
+  deadzoneLog: 0.028,
+  maxStepLog: 0.18,
+  spikeResetLog: 0.32,
+  zoomGain: 1.25,
+};
+
+/**
+ * Relative, hysteresis-anchored hand-distance zoom tracker.
+ * Hand moving closer to camera -> palm grows -> returns multiplier < 1 (zoom IN / larger sculpture).
+ * Hand moving farther from camera -> palm shrinks -> returns multiplier > 1 (zoom OUT / smaller sculpture).
+ * Re-anchors silently on gesture switches, tracking drops, or abrupt flips so zoom never jumps.
+ */
+export class GestureZoomTracker {
+  private readonly cfg: Required<GestureZoomOptions>;
+  private anchorPalm: number | null = null;
+  private prevPalm: number | null = null;
+  private activeLabel: HandGestureLabel = 'none';
+
+  constructor(opts: GestureZoomOptions = {}) {
+    this.cfg = {
+      minPalm: opts.minPalm ?? DEFAULT_ZOOM_OPTS.minPalm,
+      deadzoneLog: opts.deadzoneLog ?? DEFAULT_ZOOM_OPTS.deadzoneLog,
+      maxStepLog: opts.maxStepLog ?? DEFAULT_ZOOM_OPTS.maxStepLog,
+      spikeResetLog: opts.spikeResetLog ?? DEFAULT_ZOOM_OPTS.spikeResetLog,
+      zoomGain: opts.zoomGain ?? DEFAULT_ZOOM_OPTS.zoomGain,
+    };
+  }
+
+  public reset(): void {
+    this.anchorPalm = null;
+    this.prevPalm = null;
+    this.activeLabel = 'none';
+  }
+
+  public update(out: Pick<GestureOutput, 'committed' | 'label' | 'palm'>): number {
+    if (
+      !out.committed ||
+      out.label === 'none' ||
+      !Number.isFinite(out.palm) ||
+      out.palm < this.cfg.minPalm
+    ) {
+      this.reset();
+      return 1;
+    }
+
+    if (this.anchorPalm === null || this.prevPalm === null || out.label !== this.activeLabel) {
+      this.anchorPalm = out.palm;
+      this.prevPalm = out.palm;
+      this.activeLabel = out.label;
+      return 1;
+    }
+
+    const frameJump = Math.abs(Math.log(out.palm / this.prevPalm));
+    this.prevPalm = out.palm;
+    if (frameJump > this.cfg.spikeResetLog) {
+      this.anchorPalm = out.palm;
+      return 1;
+    }
+
+    const logRatio = Math.log(out.palm / this.anchorPalm);
+    if (Math.abs(logRatio) <= this.cfg.deadzoneLog) {
+      return 1;
+    }
+
+    const sign = Math.sign(logRatio);
+    const rawEffective = logRatio - sign * this.cfg.deadzoneLog;
+    const effectiveLog = Math.max(-this.cfg.maxStepLog, Math.min(this.cfg.maxStepLog, rawEffective));
+    this.anchorPalm *= Math.exp(effectiveLog);
+
+    return Math.exp(-effectiveLog * this.cfg.zoomGain);
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyHandLandmarks,
   GestureController,
+  GestureZoomTracker,
   type HandLandmarkPoint,
 } from '../src/gesture/gestureController';
 import { OneEuroFilter } from '../src/gesture/oneEuro';
@@ -327,5 +328,91 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
     expect(l1.committed).toBe(false);
     expect(l1.dropped).toBe(true);
     expect(l1.state).toBe('COOLDOWN');
+  });
+
+  it('tracks relative hand-distance zoom smoothly: closer zooms in, farther zooms out, idle jitter locked, gesture switches never jump', () => {
+    const tracker = new GestureZoomTracker();
+
+    // First committed frame sets anchor -> multiplier 1 (no jump)
+    expect(tracker.update({ committed: true, label: 'five', palm: 0.2 })).toBe(1);
+
+    // Idle micro-jitter within ±2% stays strictly locked at 1 (no breathing)
+    expect(tracker.update({ committed: true, label: 'five', palm: 0.203 })).toBe(1);
+    expect(tracker.update({ committed: true, label: 'five', palm: 0.197 })).toBe(1);
+    expect(tracker.update({ committed: true, label: 'five', palm: 0.202 })).toBe(1);
+
+    // Slow steady movement closer (+1% per frame) accumulates across anchor deadzone and zooms in (< 1)
+    let zoomScale = 1;
+    let palm = 0.2;
+    for (let i = 0; i < 16; i++) {
+      palm *= 1.015;
+      zoomScale *= tracker.update({ committed: true, label: 'five', palm });
+    }
+    expect(zoomScale).toBeLessThan(0.8);
+
+    // Moving hand farther away zooms back out (> 1 per step)
+    const zoomedInScale = zoomScale;
+    for (let i = 0; i < 16; i++) {
+      palm /= 1.015;
+      zoomScale *= tracker.update({ committed: true, label: 'five', palm });
+    }
+    expect(zoomScale).toBeGreaterThan(zoomedInScale * 1.15);
+
+    // Switching gesture (e.g. five -> circle with abruptly different palm projection) re-anchors with multiplier 1
+    expect(tracker.update({ committed: true, label: 'circle', palm: 0.14 })).toBe(1);
+
+    // Single-frame occlusion/flip spike (>38% jump in 1 frame) silently re-anchors instead of lurching
+    expect(tracker.update({ committed: true, label: 'circle', palm: 0.28 })).toBe(1);
+
+    // Tracking drop resets cleanly and preserves current zoom (returns 1)
+    expect(tracker.update({ committed: false, label: 'none', palm: 0 })).toBe(1);
+    expect(tracker.update({ committed: true, label: 'heart', palm: 0.22 })).toBe(1);
+  });
+
+  it('drives zoom end-to-end from scaled 21-point landmarks through classifyHandLandmarks -> GestureController -> GestureZoomTracker', () => {
+    const scaleLandmarks = (
+      lm: readonly HandLandmarkPoint[],
+      factor: number,
+    ): HandLandmarkPoint[] =>
+      lm.map((p) => ({
+        x: 0.5 + (p.x - 0.5) * factor,
+        y: 0.5 + (p.y - 0.5) * factor,
+        z: (p.z ?? 0) * factor,
+      }));
+
+    const ctrl = new GestureController({ enterHoldMs: 120, exitHoldMs: 120, cooldownMs: 150 });
+    const zoom = new GestureZoomTracker();
+    const baseFive = makeHand('five');
+
+    let t = 1000;
+    let cameraZoom = 1;
+    // Commit five gesture at baseline distance (scale = 1.0)
+    for (let i = 0; i < 6; i++) {
+      const out = ctrl.update(classifyHandLandmarks(scaleLandmarks(baseFive, 1.0), t, { aspectRatio: 0.75 }));
+      cameraZoom *= zoom.update(out);
+      t += 48;
+    }
+    expect(cameraZoom).toBeCloseTo(1, 3);
+
+    // Move hand closer smoothly (1.0 -> 1.55) -> cameraZoom drops well below 0.75 (enlarging nebula)
+    for (let i = 1; i <= 15; i++) {
+      const s = 1.0 + (0.55 * i) / 15;
+      const out = ctrl.update(classifyHandLandmarks(scaleLandmarks(baseFive, s), t, { aspectRatio: 0.75 }));
+      expect(out.label).toBe('five');
+      cameraZoom *= zoom.update(out);
+      t += 48;
+    }
+    const zoomedIn = cameraZoom;
+    expect(zoomedIn).toBeLessThan(0.72);
+
+    // Move hand farther smoothly (1.55 -> 0.72) -> cameraZoom expands smoothly above 1.15 (shrinking nebula)
+    for (let i = 1; i <= 22; i++) {
+      const s = 1.55 - ((1.55 - 0.72) * i) / 22;
+      const out = ctrl.update(classifyHandLandmarks(scaleLandmarks(baseFive, s), t, { aspectRatio: 0.75 }));
+      expect(out.label).toBe('five');
+      cameraZoom *= zoom.update(out);
+      t += 48;
+    }
+    expect(cameraZoom).toBeGreaterThan(1.15);
   });
 });

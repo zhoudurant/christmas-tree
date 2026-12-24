@@ -55,6 +55,8 @@ export interface Render3DStats {
 const BLOOM_THRESHOLD = 1.28;
 const BLOOM_STRENGTH_MAX = 0.28;
 const BLOOM_RADIUS = 0.36;
+const NEBULA_MIN_ZOOM_SCALE = 0.48;
+const NEBULA_MAX_ZOOM_SCALE = 1.55;
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -829,6 +831,18 @@ export class ChristmasTree3DStage {
     this.cameraRig.idleSinceOrbitSec = 0;
   }
 
+  public nudgeNebulaZoomFromGesture(zoomScaleMultiplier: number): void {
+    if (!this.nebulaOrbitFree) return;
+    if (!Number.isFinite(zoomScaleMultiplier) || zoomScaleMultiplier <= 0) return;
+    this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
+      this.cameraRig.targetZoomScale * zoomScaleMultiplier,
+      NEBULA_MIN_ZOOM_SCALE,
+      NEBULA_MAX_ZOOM_SCALE,
+    );
+    this.clampTargetPan();
+    this.cameraRig.idleSinceOrbitSec = 0;
+  }
+
   private updateNebulaPointerFromClient(_clientX: number, _clientY: number, _active: boolean): void {
     // Keep all 6 sculpted nebula formations geometrically pristine (no cursor-push warping);
     // single-finger/mouse drag & hand movement smoothly rotate the 3D sculpture 360°.
@@ -1015,7 +1029,9 @@ export class ChristmasTree3DStage {
     }
     if (exitingNebulaNow) {
       this.nebulaTree.setPointerWorld(null, false);
-      // Smoothly clamp azimuth back into realistic scene orbit bounds when returning
+      // Restore standard realistic scene framing & clamp azimuth back into diorama orbit bounds
+      this.cameraRig.targetZoomScale = 1;
+      this.cameraRig.targetPan = { x: 0, y: 0, z: 0 };
       this.cameraRig.targetAzimuth = THREE.MathUtils.clamp(
         ((this.cameraRig.targetAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI,
         -MAX_ORBIT_AZIMUTH,
@@ -1441,10 +1457,11 @@ export class ChristmasTree3DStage {
         e.preventDefault();
         const clampedDelta = THREE.MathUtils.clamp(e.deltaY, -120, 120);
         const sensitivity = e.ctrlKey ? 0.0085 : 0.0014;
+        const maxZoom = this.nebulaOrbitFree ? NEBULA_MAX_ZOOM_SCALE : MAX_ZOOM_SCALE;
         this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
           this.cameraRig.targetZoomScale * (1 + clampedDelta * sensitivity),
           MIN_ZOOM_SCALE,
-          MAX_ZOOM_SCALE,
+          maxZoom,
         );
         this.clampTargetPan();
         this.cameraRig.idleSinceOrbitSec = 0;
@@ -1596,10 +1613,11 @@ export class ChristmasTree3DStage {
             this.pinchPointerIds[0] === pinch.ids[0] &&
             this.pinchPointerIds[1] === pinch.ids[1];
           if (samePair && this.lastPinchDistance !== null && pinch.distance > 10) {
+            const maxZoom = this.nebulaOrbitFree ? NEBULA_MAX_ZOOM_SCALE : MAX_ZOOM_SCALE;
             this.cameraRig.targetZoomScale = THREE.MathUtils.clamp(
               this.cameraRig.targetZoomScale * (this.lastPinchDistance / pinch.distance),
               MIN_ZOOM_SCALE,
-              MAX_ZOOM_SCALE,
+              maxZoom,
             );
           }
           if (samePair && this.lastPinchMidX !== null && this.lastPinchMidY !== null) {
