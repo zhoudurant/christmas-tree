@@ -80,23 +80,20 @@ export class CameraGestureService {
     return this.status === 'running';
   }
 
+  public isModelReady(): boolean {
+    return this.landmarker !== null;
+  }
+
   /**
-   * Silently preloads the self-hosted MediaPipe WASM & HandLandmarker model in the background
-   * after the user clicks "打开圣诞礼物" (never prompts for camera permission until user clicks the hand button).
+   * Silently preloads and initializes the self-hosted MediaPipe WASM & HandLandmarker model
+   * in the background (never prompts for camera permission until start() is called).
+   * Resolves true once the model is ready for zero-wait gesture recognition.
    */
-  public preloadModel(cacheOnly = false): void {
-    if (this.landmarker || this.modelInitPromise) return;
-    if (cacheOnly) {
-      if (typeof fetch === 'function') {
-        void fetch(MEDIAPIPE_MODEL_URL).catch(() => {});
-        void fetch(`${MEDIAPIPE_WASM_BASE}/vision_wasm_internal.wasm`).catch(() => {});
-        void fetch(`${MEDIAPIPE_WASM_BASE}/vision_wasm_internal.js`).catch(() => {});
-      }
-      return;
-    }
-    void this.ensureLandmarkerLoaded().catch(() => {
-      // Silent background preload failure does not disturb the user; explicit start() will retry cleanly
-    });
+  public preloadModel(): Promise<boolean> {
+    if (this.landmarker) return Promise.resolve(true);
+    return this.ensureLandmarkerLoaded()
+      .then(() => true)
+      .catch(() => false);
   }
 
   private ensureLandmarkerLoaded(): Promise<HandLandmarkerLike> {

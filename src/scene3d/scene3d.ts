@@ -819,14 +819,26 @@ export class ChristmasTree3DStage {
     return this.nebulaTree.getActiveShape();
   }
 
-  public nudgeNebulaOrbitFromGesture(deltaAzimuthRad: number): void {
-    if (!this.nebulaOrbitFree || !Number.isFinite(deltaAzimuthRad)) return;
-    this.cameraRig.targetAzimuth += deltaAzimuthRad;
+  public nudgeNebulaOrbitFromGesture(deltaAzimuthRad: number, deltaElevationRad = 0): void {
+    if (!this.nebulaOrbitFree) return;
+    if (Number.isFinite(deltaAzimuthRad)) {
+      this.cameraRig.targetAzimuth += deltaAzimuthRad;
+    }
+    if (Number.isFinite(deltaElevationRad) && deltaElevationRad !== 0) {
+      const minEl = (-42 * Math.PI) / 180;
+      const maxEl = (48 * Math.PI) / 180;
+      this.cameraRig.targetElevation = Math.max(
+        minEl,
+        Math.min(maxEl, this.cameraRig.targetElevation + deltaElevationRad),
+      );
+    }
     this.cameraRig.idleSinceOrbitSec = 0;
   }
 
   private updateNebulaPointerFromClient(clientX: number, clientY: number, active: boolean): void {
-    if (!this.nebulaOrbitFree || !active) {
+    // Keep pristine sculpted shapes (tree / flake / core / heart) free from cursor-push warping;
+    // reserve interactive particle ripple exclusively for the expansive spiral galaxy.
+    if (!this.nebulaOrbitFree || !active || this.nebulaTree.getActiveShape() !== 'galaxy') {
       this.nebulaTree.setPointerWorld(null, false);
       return;
     }

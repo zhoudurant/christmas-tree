@@ -386,11 +386,11 @@ export function classifyHandLandmarks(
 
 export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   none: '等待手势…',
-  fist: '✊ 握拳 · 星核形态',
-  five: '🖐 张开 · 圣诞树形态',
-  two: '✌️ 比耶 · 旋涡银河',
-  heart: '🫰 比心 · 立体爱心',
-  point: '☝️ 单指 · 冰晶雪花',
+  two: '✌️ 银河',
+  fist: '✊ 星核',
+  five: '🖐 圣诞树',
+  heart: '🫰 爱心',
+  point: '☝️ 雪花',
 };
 
 /**

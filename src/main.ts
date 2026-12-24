@@ -41,7 +41,8 @@ const UNWRAP_DURATION_MS = 520;
 const CONTEXT_LOST_RECOVERY_TIMEOUT_MS = 8000;
 const HD_CACHE_STORAGE_KEY = 'christmas-tree:hd-cached-sig:v1';
 const HD_UPGRADE_DELAY_MS = 1400;
-const LIT_NEBULA_PROMPT_DELAY_MS = 5000;
+const BGM_PRELOAD_TIMEOUT_MS = 12000;
+const LIT_PROMPT_SETTLE_MS = 420;
 
 function withModelHash(relModelPath: string): string {
   const hashes = typeof __MODEL_ASSET_HASHES__ === 'object' ? __MODEL_ASSET_HASHES__ : {};
@@ -142,18 +143,36 @@ async function bootstrap(): Promise<void> {
   let contextLostTimeoutId: number | null = null;
   let gesturePreloadTimerId: number | null = null;
   let gesturePreloadStarted = false;
-  function scheduleGestureModelPreload(): void {
+  let gestureModelSettled = false;
+  appShell.dataset.gestureModelReady = 'false';
+
+  const startGestureModelPreload = (): void => {
     if (gesturePreloadStarted || !isModelReady) return;
     gesturePreloadStarted = true;
     if (gesturePreloadTimerId !== null) {
       window.clearTimeout(gesturePreloadTimerId);
+      gesturePreloadTimerId = null;
     }
-    // Defer slightly so unwrap animation & BGM fetch stay silky, then silently preload MediaPipe model in background
+    void gestureService.preloadModel().then((ready) => {
+      gestureModelSettled = true;
+      appShell.dataset.gestureModelReady = ready ? 'true' : 'fallback';
+      if (state.phase === 'lit_complete' && hasEntered && !snowWipeActive && !isContextLost) {
+        scheduleNebulaPromptWhenReady();
+      }
+    });
+  };
+
+  function scheduleGestureModelPreload(): void {
+    if (gesturePreloadStarted || !isModelReady) return;
+    if (gesturePreloadTimerId !== null) {
+      window.clearTimeout(gesturePreloadTimerId);
+    }
+    // Brief defer after unwrap so gift opening stays 60fps, then initialize MediaPipe HandLandmarker in background
     gesturePreloadTimerId = window.setTimeout(() => {
       gesturePreloadTimerId = null;
       if (isContextLost) return;
-      gestureService.preloadModel(loadingPlan.rendererLowTier);
-    }, 1800);
+      startGestureModelPreload();
+    }, 800);
   }
 
   let hdUpgradeTimerId: number | null = null;
@@ -483,15 +502,19 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  const scheduleNebulaPrompt = (): void => {
+  const scheduleNebulaPromptWhenReady = (): void => {
     clearNebulaPromptTimer();
-    setNebulaPromptOpen(false);
+    if (!gestureModelSettled && !gestureService.isModelReady()) {
+      setNebulaPromptOpen(false);
+      startGestureModelPreload();
+      return;
+    }
     nebulaPromptTimerId = window.setTimeout(() => {
       nebulaPromptTimerId = null;
       if (state.phase === 'lit_complete' && hasEntered && !snowWipeActive && !isContextLost) {
         setNebulaPromptOpen(true);
       }
-    }, LIT_NEBULA_PROMPT_DELAY_MS);
+    }, LIT_PROMPT_SETTLE_MS);
   };
   setNebulaPromptOpen(false);
 
@@ -550,7 +573,7 @@ async function bootstrap(): Promise<void> {
       }
 
       if (next.phase === 'lit_complete') {
-        scheduleNebulaPrompt();
+        scheduleNebulaPromptWhenReady();
       } else {
         clearNebulaPromptTimer();
         if (nebulaPromptOpen) {
@@ -703,6 +726,7 @@ async function bootstrap(): Promise<void> {
   };
 
   let lastGestureHandCx: number | null = null;
+  let lastGestureHandCy: number | null = null;
   let lastGesturePulseMs = 0;
 
   const syncGestureStatusUi = (status: CameraGestureStatus, message: string): void => {
@@ -721,6 +745,7 @@ async function bootstrap(): Promise<void> {
     );
     if (status === 'idle' || status === 'error') {
       lastGestureHandCx = null;
+      lastGestureHandCy = null;
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
     }
     if (message) {
@@ -735,6 +760,7 @@ async function bootstrap(): Promise<void> {
 
     if (!out.committed) {
       lastGestureHandCx = null;
+      lastGestureHandCy = null;
       stage.setNebulaGestureField({ handActive: 0, curl: 0 });
       return;
     }
@@ -745,91 +771,82 @@ async function bootstrap(): Promise<void> {
         sound.unlock();
         syncMuteButton();
         if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('星云已唤醒 · 握拳星核 / 张开圣诞树 / 比心爱心', 2800);
+          showGestureToast('星云已唤醒 · 挥动手掌可 360° 旋转观赏', 2800);
         }
       }
       lastGestureHandCx = null;
+      lastGestureHandCy = null;
       return;
     }
 
     // 2. Inside 26,000-particle nebula mode:
-    //    ✊ fist -> core (星核), 🖐 five -> tree (圣诞树), ✌️ two -> galaxy (旋涡银河),
-    //    🫰 heart (single-hand finger heart) -> heart (立体爱心), ☝️ point -> flake (冰晶雪花)
+    //    ✌️ two -> galaxy (银河), ✊ fist -> core (星核), 🖐 five -> tree (圣诞树),
+    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花).
+    //    Hand movement smoothly orbits the 3D nebula in 360° yaw & elevation;
+    //    tree / flake / core / heart stay 100% geometrically pristine (ZERO weird particle warping!).
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
-      const useTip = out.label === 'point';
-      const nx = useTip ? out.tipX : out.cx;
-      const ny = useTip ? out.tipY : out.cy;
+      const nx = out.label === 'point' ? out.tipX : out.cx;
+      const ny = out.label === 'point' ? out.tipY : out.cy;
       const worldHandPos = {
         x: (nx - 0.5) * 8.4,
         y: 0.65 + (1 - ny) * 6.4,
         z: 1.5,
       };
 
-      // Smooth horizontal palm movement gently orbits the 360° nebula sculpture
-      if (lastGestureHandCx !== null) {
-        const dx = out.cx - lastGestureHandCx;
-        if (Math.abs(dx) > 0.0025 && Math.abs(dx) < 0.25) {
-          stage.nudgeNebulaOrbitFromGesture(dx * 2.8);
+      // Smooth 2-axis hand motion rotates the 3D sculpture 360° horizontally & gently tilts elevation
+      if (lastGestureHandCx !== null && lastGestureHandCy !== null) {
+        const dx = nx - lastGestureHandCx;
+        const dy = ny - lastGestureHandCy;
+        const moveAz = Math.abs(dx) > 0.002 && Math.abs(dx) < 0.28 ? dx * 5.2 : 0;
+        const moveEl = Math.abs(dy) > 0.0025 && Math.abs(dy) < 0.25 ? dy * 2.2 : 0;
+        if (moveAz !== 0 || moveEl !== 0) {
+          stage.nudgeNebulaOrbitFromGesture(moveAz, moveEl);
         }
       }
-      lastGestureHandCx = out.cx;
+      lastGestureHandCx = nx;
+      lastGestureHandCy = ny;
 
       const now = performance.now();
-      if (out.label === 'fist') {
-        if (lastNebulaShapeAttr !== 'core') syncNebulaShapeUi('core');
-        stage.setNebulaGestureField({
-          shape: 'core',
-          handPos: worldHandPos,
-          handActive: 0.55,
-          handMode: 2,
-          handPower: 0.65,
-          curl: -0.6,
-        });
-      } else if (out.label === 'five') {
-        if (lastNebulaShapeAttr !== 'tree') syncNebulaShapeUi('tree');
-        stage.setNebulaGestureField({
-          shape: 'tree',
-          handPos: worldHandPos,
-          handActive: 0.72,
-          handMode: 1,
-          handPower: 0.68,
-          curl: 0.45,
-        });
-      } else if (out.label === 'two') {
+      if (out.label === 'two') {
         if (lastNebulaShapeAttr !== 'galaxy') syncNebulaShapeUi('galaxy');
         const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
         if (canPulse) lastGesturePulseMs = now;
         stage.setNebulaGestureField({
           shape: 'galaxy',
           handPos: worldHandPos,
-          handActive: 0.85,
+          handActive: 0.72,
           handMode: 1,
-          handPower: 0.88,
-          curl: 1.1,
+          handPower: 0.76,
+          curl: 0.9,
           triggerPulseAt: canPulse ? worldHandPos : null,
+        });
+      } else if (out.label === 'fist') {
+        if (lastNebulaShapeAttr !== 'core') syncNebulaShapeUi('core');
+        stage.setNebulaGestureField({
+          shape: 'core',
+          handActive: 0,
+          curl: 0,
+        });
+      } else if (out.label === 'five') {
+        if (lastNebulaShapeAttr !== 'tree') syncNebulaShapeUi('tree');
+        stage.setNebulaGestureField({
+          shape: 'tree',
+          handActive: 0,
+          curl: 0,
         });
       } else if (out.label === 'heart') {
         if (lastNebulaShapeAttr !== 'heart') syncNebulaShapeUi('heart');
-        const canPulse = out.justEntered || now - lastGesturePulseMs > 950;
-        if (canPulse) lastGesturePulseMs = now;
         stage.setNebulaGestureField({
           shape: 'heart',
-          handPos: worldHandPos,
-          handActive: 0.65,
-          handMode: 1,
-          handPower: 0.62,
-          curl: 0.35,
-          triggerPulseAt: canPulse ? worldHandPos : null,
+          handActive: 0,
+          curl: 0,
         });
       } else if (out.label === 'point') {
         if (lastNebulaShapeAttr !== 'flake') syncNebulaShapeUi('flake');
         stage.setNebulaGestureField({
           shape: 'flake',
-          handPos: worldHandPos,
-          handActive: 0.82,
-          handMode: 1,
-          handPower: 0.72,
-          curl: 0.25,
+          handActive: 0,
+          curl: 0,
         });
       }
     }
@@ -1136,21 +1153,42 @@ async function bootstrap(): Promise<void> {
     showLoadingOverlay('loading');
 
     try {
-      await stage.loadModel(
-        buildTierAssets(loadingPlan.initialModelTier),
-        (fraction) => {
-          if (token !== activeLoadToken) return;
-          rawDownloadProgress = Math.max(rawDownloadProgress, fraction);
-        },
-        proceduralOptions,
-      );
+      let modelFrac = 0;
+      let bgmFrac = 0;
+      const syncCombinedDownload = (): void => {
+        if (token !== activeLoadToken) return;
+        rawDownloadProgress = Math.max(rawDownloadProgress, modelFrac * 0.8 + bgmFrac * 0.2);
+      };
+
+      // Fetch 3D models & background music in parallel; wait until BOTH complete before showing "打开圣诞礼物"
+      // (with a safe timeout fallback so a stalled audio request can never permanently block entry).
+      const bgmReadyPromise = Promise.race([
+        sound.preloadBgm((f) => {
+          bgmFrac = Math.max(bgmFrac, f);
+          syncCombinedDownload();
+        }),
+        new Promise<boolean>((resolve) => {
+          window.setTimeout(() => resolve(false), BGM_PRELOAD_TIMEOUT_MS);
+        }),
+      ]);
+
+      await Promise.all([
+        stage.loadModel(
+          buildTierAssets(loadingPlan.initialModelTier),
+          (fraction) => {
+            modelFrac = Math.max(modelFrac, fraction);
+            syncCombinedDownload();
+          },
+          proceduralOptions,
+        ),
+        bgmReadyPromise,
+      ]);
       if (token !== activeLoadToken) return;
+      rawDownloadProgress = 1;
       isModelReady = true;
       if (loadingPlan.initialModelTier === 'desktop') {
         markDesktopHdCached(desktopHdSig);
       }
-      // Start fetching 3.5 MB BGM only after initial 3D models are safely loaded
-      sound.preloadBgm();
       // Yield one frame after shader/bloom prewarm before painting the resting snow-covered scene
       // into the hidden canvas so two heavy GPU passes never stack into a single frame.
       await new Promise<void>((r) => window.requestAnimationFrame(() => r()));

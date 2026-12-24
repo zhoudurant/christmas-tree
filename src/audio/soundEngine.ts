@@ -240,6 +240,7 @@ export class HolidaySoundEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private bellFilter: BiquadFilterNode | null = null;
   private bgmRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private bgmPreloadPromise: Promise<boolean> | null = null;
   private bgmBuffer: AudioBuffer | null = null;
   private bgmDecoding = false;
   private bgmSource: AudioBufferSourceNode | null = null;
@@ -299,22 +300,60 @@ export class HolidaySoundEngine {
     }
   }
 
-  public preloadBgm(): void {
+  public preloadBgm(onProgress?: (fraction: number) => void): Promise<boolean> {
+    if (this.bgmBuffer) {
+      onProgress?.(1);
+      return Promise.resolve(true);
+    }
     if (!this.bgmRawPromise && typeof fetch === 'function') {
       this.bgmRawPromise = fetch(BGM_URL)
-        .then((res) => {
+        .then(async (res) => {
           if (!res.ok) {
             this.bgmRawPromise = null;
+            this.bgmPreloadPromise = null;
             return null;
           }
-          return res.arrayBuffer();
+          const totalBytes = Number(res.headers?.get?.('content-length') ?? '0');
+          if (res.body && typeof res.body.getReader === 'function' && totalBytes > 0) {
+            const reader = res.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let received = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.byteLength;
+                onProgress?.(Math.min(0.95, received / totalBytes));
+              }
+            }
+            const merged = new Uint8Array(received);
+            let offset = 0;
+            for (const chunk of chunks) {
+              merged.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+            onProgress?.(1);
+            return merged.buffer;
+          }
+          const buf = await res.arrayBuffer();
+          onProgress?.(1);
+          return buf;
         })
         .catch(() => {
           this.bgmRawPromise = null;
+          this.bgmPreloadPromise = null;
           return null;
         });
-      void this.predecodeBgmOffline();
+      const decodePromise = this.predecodeBgmOffline();
+      this.bgmPreloadPromise = Promise.all([this.bgmRawPromise, decodePromise])
+        .then(([raw]) => {
+          onProgress?.(1);
+          return Boolean(raw);
+        })
+        .catch(() => false);
     }
+    return this.bgmPreloadPromise ?? Promise.resolve(false);
   }
 
   public isMuted(): boolean {
