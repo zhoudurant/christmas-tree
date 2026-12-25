@@ -427,7 +427,7 @@ export function classifyHandLandmarks(
 export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   none: '等待手势…',
   two: '✌️ MERRY',
-  fist: '✊ 星核',
+  fist: '✊ 凝聚',
   five: '🖐 圣诞树',
   heart: '🫰 爱心',
   point: '☝️ 雪花',

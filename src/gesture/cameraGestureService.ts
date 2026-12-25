@@ -187,6 +187,7 @@ export class CameraGestureService {
   private lastVideoTime = -1;
   private startToken = 0;
   private idlePromptText: string = GESTURE_LABELS_ZH.none;
+  private fistGatePrompt: string | null = null;
 
   constructor(
     videoEl: HTMLVideoElement,
@@ -215,9 +216,25 @@ export class CameraGestureService {
   }
 
   public setIdlePrompt(text: string): void {
+    const prev = this.idlePromptText;
     this.idlePromptText = text || GESTURE_LABELS_ZH.none;
-    if (this.status === 'running' && this.badgeEl.textContent === GESTURE_LABELS_ZH.none) {
+    if (
+      this.status === 'running' &&
+      !this.fistGatePrompt &&
+      (this.badgeEl.textContent === prev || this.badgeEl.textContent === GESTURE_LABELS_ZH.none)
+    ) {
       this.badgeEl.textContent = this.idlePromptText;
+    }
+  }
+
+  /**
+   * While waiting in lit_complete for the user's clenched fist to trigger condensation into nebula,
+   * keep the camera preview badge focused on guiding the fist gesture (unless a fist is detected).
+   */
+  public setFistGatePrompt(prompt: string | null): void {
+    this.fistGatePrompt = prompt;
+    if (this.status === 'running') {
+      this.badgeEl.textContent = prompt ?? this.idlePromptText;
     }
   }
 
@@ -415,7 +432,7 @@ export class CameraGestureService {
     this.lastDetectMs = 0;
     this.lastVideoTime = -1;
     this.setStatus('running', '');
-    this.badgeEl.textContent = this.idlePromptText;
+    this.badgeEl.textContent = this.fistGatePrompt ?? this.idlePromptText;
     this.scheduleLoop();
     return true;
   }
@@ -598,14 +615,24 @@ export class CameraGestureService {
               const out = this.controller.update(sample);
               const displayLabel = out.committed ? out.label : sample.label;
               this.drawLandmarks(firstHand, displayLabel);
-              this.badgeEl.textContent =
-                displayLabel === 'none' ? this.idlePromptText : GESTURE_LABELS_ZH[displayLabel];
+              this.badgeEl.textContent = this.fistGatePrompt
+                ? displayLabel === 'fist'
+                  ? GESTURE_LABELS_ZH.fist
+                  : this.fistGatePrompt
+                : displayLabel === 'none'
+                  ? this.idlePromptText
+                  : GESTURE_LABELS_ZH[displayLabel];
               this.callbacks.onGestureFrame(out, sample.label);
             } else {
               this.clearOverlay();
               const out = this.controller.lost(now);
-              this.badgeEl.textContent =
-                out.label === 'none' ? this.idlePromptText : GESTURE_LABELS_ZH[out.label];
+              this.badgeEl.textContent = this.fistGatePrompt
+                ? out.label === 'fist'
+                  ? GESTURE_LABELS_ZH.fist
+                  : this.fistGatePrompt
+                : out.label === 'none'
+                  ? this.idlePromptText
+                  : GESTURE_LABELS_ZH[out.label];
               this.callbacks.onGestureFrame(out, 'none');
             }
           } catch {

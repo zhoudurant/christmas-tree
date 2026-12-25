@@ -1225,6 +1225,10 @@ body {
   transform: translateY(0) scale(1);
 }
 
+.app-shell[data-phase='lit_complete'] .gesture-cam-panel {
+  bottom: max(22px, calc(env(safe-area-inset-bottom) + 18px));
+}
+
 .app-shell[data-phase='nebula_blooming'] .gesture-cam-panel,
 .app-shell[data-phase='nebula_active'] .gesture-cam-panel {
   bottom: max(106px, calc(env(safe-area-inset-bottom) + 98px));

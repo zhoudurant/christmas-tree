@@ -6,6 +6,7 @@ import {
 import {
   classifyHandLandmarks,
   computeGestureOrbitDelta,
+  GESTURE_LABELS_ZH,
   GestureController,
   GestureZoomTracker,
   type HandLandmarkPoint,
@@ -474,5 +475,8 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
       deltaAzimuthRad: 0,
       deltaElevationRad: 0,
     });
+
+    // Fist gesture label is "✊ 凝聚"
+    expect(GESTURE_LABELS_ZH.fist).toBe('✊ 凝聚');
   });
 });
