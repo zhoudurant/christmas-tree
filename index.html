@@ -436,7 +436,18 @@
           <span class="legend-shape">雪花</span>
         </button>
         <button class="legend-chip" type="button" data-shape="wreath" data-active="false" tabindex="-1">
-          <span class="legend-emoji" aria-hidden="true">⭕</span>
+          <span class="legend-emoji legend-emoji-ring" aria-hidden="true">
+            <svg class="legend-ring-svg" viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <defs>
+                <linearGradient id="wreathRingGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#ffe787" />
+                  <stop offset="52%" stop-color="#f7c448" />
+                  <stop offset="100%" stop-color="#d8941e" />
+                </linearGradient>
+              </defs>
+              <circle cx="12" cy="12" r="7.8" stroke="url(#wreathRingGold)" stroke-width="3.1" />
+            </svg>
+          </span>
           <span class="legend-shape">花环</span>
         </button>
       </nav>

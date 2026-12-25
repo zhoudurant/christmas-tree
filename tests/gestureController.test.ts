@@ -476,7 +476,8 @@ describe('OneEuroFilter and camera hand gesture classifier + FSM', () => {
       deltaElevationRad: 0,
     });
 
-    // Fist gesture label is "✊ 凝聚"
+    // Fist gesture label is "✊ 凝聚" and circle uses warm-toned ring glyph (no red ⭕)
     expect(GESTURE_LABELS_ZH.fist).toBe('✊ 凝聚');
+    expect(GESTURE_LABELS_ZH.circle).toBe('◯ 花环');
   });
 });

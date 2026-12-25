@@ -500,6 +500,8 @@ async function bootstrap(): Promise<void> {
   let nebulaPromptOpen = false;
   let isAwaitingCameraForNebula = false;
   let awaitingFistToEnterNebula = false;
+  let awaitingFiveToReleaseTree = false;
+  let autoCameraPromptedThisLitCycle = false;
   let bypassCameraOnNextEnter = false;
   let lastModelReady = '';
 
@@ -508,6 +510,12 @@ async function bootstrap(): Promise<void> {
     appShell.dataset.awaitingFist = String(waiting);
   };
   setAwaitingFistToEnterNebula(false);
+
+  const setAwaitingFiveToReleaseTree = (waiting: boolean): void => {
+    awaitingFiveToReleaseTree = waiting;
+    appShell.dataset.awaitingFive = String(waiting);
+  };
+  setAwaitingFiveToReleaseTree(false);
 
   const setNebulaPromptOpen = (open: boolean): void => {
     nebulaPromptOpen = open;
@@ -526,8 +534,60 @@ async function bootstrap(): Promise<void> {
     litMinDurationElapsed = false;
   };
 
+  const enterFistWaitStage = (): void => {
+    setNebulaPromptOpen(false);
+    setAwaitingFistToEnterNebula(true);
+    gestureService.setGuidedPrompt('fist', '握拳凝聚能量 ✊');
+    showGestureToast('握拳凝聚能量 ✊', 5500);
+  };
+
+  const promptCameraAlongsideNebulaButton = async (): Promise<void> => {
+    if (
+      autoCameraPromptedThisLitCycle ||
+      isAwaitingCameraForNebula ||
+      state.phase !== 'lit_complete' ||
+      !hasEntered ||
+      isContextLost
+    ) {
+      return;
+    }
+    autoCameraPromptedThisLitCycle = true;
+    isAwaitingCameraForNebula = true;
+    nebulaEnterBtn.disabled = true;
+
+    gestureService.setGuidedPrompt('fist', '握拳凝聚能量 ✊');
+    const cameraReady = await gestureService.start({ silent: true });
+
+    isAwaitingCameraForNebula = false;
+    // Re-unlock audio cleanly after iOS Safari / WeChat native camera permission dialog interruption
+    sound.unlock();
+    syncMuteButton();
+
+    if (state.phase !== 'lit_complete' || !hasEntered || isContextLost) {
+      gestureService.clearGuidedPrompt();
+      if (cameraReady) {
+        gestureService.stop();
+      }
+      nebulaEnterBtn.disabled = !nebulaPromptOpen;
+      return;
+    }
+
+    if (cameraReady) {
+      enterFistWaitStage();
+      return;
+    }
+
+    // Camera denied or unavailable: keep "进入星云" button active for direct one-tap fallback
+    gestureService.clearGuidedPrompt();
+    const errKind = gestureService.getLastErrorKind();
+    if (errKind === 'denied' || errKind === 'not_found' || errKind === 'unsupported') {
+      bypassCameraOnNextEnter = true;
+    }
+    setNebulaPromptOpen(true);
+  };
+
   // Show nebula entry prompt only when BOTH >=10s have elapsed in lit_complete AND gesture model is ready
-  // (i.e. max(10s, gestureModelLoadDuration)).
+  // (i.e. max(10s, gestureModelLoadDuration)), and request camera permission simultaneously.
   const tryOpenNebulaPrompt = (): void => {
     if (
       state.phase !== 'lit_complete' ||
@@ -544,10 +604,17 @@ async function bootstrap(): Promise<void> {
       return;
     }
     setNebulaPromptOpen(true);
+    if (!autoCameraPromptedThisLitCycle && !bypassCameraOnNextEnter) {
+      void promptCameraAlongsideNebulaButton();
+    }
   };
 
   const beginLitNightPromptGate = (): void => {
     clearNebulaPromptTimer();
+    autoCameraPromptedThisLitCycle = false;
+    bypassCameraOnNextEnter = false;
+    setAwaitingFistToEnterNebula(false);
+    setAwaitingFiveToReleaseTree(false);
     setNebulaPromptOpen(false);
     startGestureModelPreload();
     nebulaPromptTimerId = window.setTimeout(() => {
@@ -618,6 +685,16 @@ async function bootstrap(): Promise<void> {
         clearNebulaPromptTimer();
         if (nebulaPromptOpen) {
           setNebulaPromptOpen(false);
+        }
+        // Right when realistic -> nebula condensation transition finishes (nebula_active),
+        // guide camera-enabled users to open all five fingers to release energy into the Christmas tree!
+        if (
+          next.phase === 'nebula_active' &&
+          awaitingFiveToReleaseTree &&
+          gestureService.isRunning()
+        ) {
+          gestureService.setGuidedPrompt('five', '张开五指释放能量 🖐');
+          showGestureToast('张开五指释放能量 🖐', 5500);
         }
       }
 
@@ -707,15 +784,16 @@ async function bootstrap(): Promise<void> {
       setAwaitingFistToEnterNebula(false);
       bypassCameraOnNextEnter = false;
       gestureZoomTracker.reset();
-      gestureService.setFistGatePrompt(null);
+      gestureService.clearGuidedPrompt();
       gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
       stage.setNebulaShape('core', true);
       syncNebulaShapeUi('core');
     } else if (action.kind === 'exit_nebula') {
       setAwaitingFistToEnterNebula(false);
+      setAwaitingFiveToReleaseTree(false);
       bypassCameraOnNextEnter = false;
       gestureZoomTracker.reset();
-      gestureService.setFistGatePrompt(null);
+      gestureService.clearGuidedPrompt();
       gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
       slider.reset();
       if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
@@ -734,12 +812,14 @@ async function bootstrap(): Promise<void> {
   const returnToInitialRealisticScene = (): void => {
     if (!isModelReady || !hasEntered || isContextLost) return;
     isAwaitingCameraForNebula = false;
+    autoCameraPromptedThisLitCycle = false;
     setAwaitingFistToEnterNebula(false);
+    setAwaitingFiveToReleaseTree(false);
     bypassCameraOnNextEnter = false;
     gestureZoomTracker.reset();
     clearNebulaPromptTimer();
     setNebulaPromptOpen(false);
-    gestureService.setFistGatePrompt(null);
+    gestureService.clearGuidedPrompt();
     gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
     if (gestureService.getStatus() === 'running' || gestureService.getStatus() === 'loading') {
       gestureService.stop();
@@ -756,6 +836,10 @@ async function bootstrap(): Promise<void> {
 
   const applyNebulaShapeSelection = (shape: NebulaShapeId): void => {
     if (state.phase !== 'nebula_blooming' && state.phase !== 'nebula_active') return;
+    if (awaitingFiveToReleaseTree) {
+      setAwaitingFiveToReleaseTree(false);
+      gestureService.clearGuidedPrompt();
+    }
     stage.setNebulaShape(shape);
     syncNebulaShapeUi(shape);
   };
@@ -773,9 +857,10 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     syncMuteButton();
 
-    // If the user previously dismissed the camera preview before making a fist, enter directly on tap
+    // Camera already denied, unavailable, or manually closed: enter nebula directly on click
     if (bypassCameraOnNextEnter) {
       bypassCameraOnNextEnter = false;
+      setAwaitingFiveToReleaseTree(false);
       if (triggerNebulaAction({ kind: 'enter_nebula', source: 'button' })) {
         showGestureToast('未开启摄像头，可点击下方按钮切换 6 种星云形态', 3600);
       }
@@ -786,10 +871,9 @@ async function bootstrap(): Promise<void> {
     nebulaEnterBtn.disabled = true;
     nebulaEnterBtn.classList.add('is-authorizing');
 
-    // Await camera permission resolution BEFORE starting the fist-triggered transition or fallback entry
     let cameraReady = gestureService.isRunning();
     if (!cameraReady) {
-      gestureService.setFistGatePrompt('请握拳凝聚 ✊');
+      gestureService.setGuidedPrompt('fist', '握拳凝聚能量 ✊');
       cameraReady = await gestureService.start();
     }
 
@@ -801,7 +885,7 @@ async function bootstrap(): Promise<void> {
     syncMuteButton();
 
     if (state.phase !== 'lit_complete' || !hasEntered || isContextLost) {
-      gestureService.setFistGatePrompt(null);
+      gestureService.clearGuidedPrompt();
       if (cameraReady) {
         gestureService.stop();
       }
@@ -810,16 +894,13 @@ async function bootstrap(): Promise<void> {
     }
 
     if (cameraReady) {
-      // Camera authorized: stay on the lit realistic tree and wait for a clenched fist ✊ to condense into nebula!
-      setNebulaPromptOpen(false);
-      setAwaitingFistToEnterNebula(true);
-      gestureService.setFistGatePrompt('请握拳凝聚 ✊');
-      showGestureToast('对着镜头握拳 ✊ 凝聚星云', 5200);
+      enterFistWaitStage();
       return;
     }
 
     // Camera denied or unavailable: clicking "进入星云" starts the realistic -> nebula transition directly
-    gestureService.setFistGatePrompt(null);
+    gestureService.clearGuidedPrompt();
+    setAwaitingFiveToReleaseTree(false);
     if (triggerNebulaAction({ kind: 'enter_nebula', source: 'button' })) {
       showGestureToast('未开启摄像头，可点击下方按钮切换 6 种星云形态', 3600);
     }
@@ -876,11 +957,15 @@ async function bootstrap(): Promise<void> {
       if (awaitingFistToEnterNebula && state.phase === 'lit_complete') {
         setAwaitingFistToEnterNebula(false);
         bypassCameraOnNextEnter = true;
-        gestureService.setFistGatePrompt(null);
+        gestureService.clearGuidedPrompt();
         gestureService.setIdlePrompt(GESTURE_LABELS_ZH.none);
         setNebulaPromptOpen(true);
         showGestureToast('摄像头已关闭，可点击「进入星云」直接进入', 3600);
         return;
+      }
+      if (awaitingFiveToReleaseTree) {
+        setAwaitingFiveToReleaseTree(false);
+        gestureService.clearGuidedPrompt();
       }
     }
     if (message) {
@@ -901,14 +986,14 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // 1. After authorizing camera in lit_complete, clenching a fist (✊) condenses the realistic tree into nebula!
+    // 1. After authorizing camera in lit_complete, clenching a fist (✊) condenses the realistic tree into nebula,
+    //    and arms the follow-up "张开五指释放能量" prompt once the condensation transition finishes!
     if (state.phase === 'lit_complete' && awaitingFistToEnterNebula) {
       if (out.label === 'fist') {
         sound.unlock();
         syncMuteButton();
-        if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('已凝聚星云 ✊ · 试试张开五指 🖐 或比心 🫰', 3600);
-        }
+        setAwaitingFiveToReleaseTree(true);
+        triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' });
       }
       lastGestureHandCx = null;
       lastGestureHandCy = null;
@@ -921,9 +1006,8 @@ async function bootstrap(): Promise<void> {
       if (out.label === 'five' || out.label === 'heart' || out.label === 'fist') {
         sound.unlock();
         syncMuteButton();
-        if (triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' })) {
-          showGestureToast('已凝聚星云 ✊ · 试试张开五指 🖐 或比心 🫰', 3600);
-        }
+        setAwaitingFiveToReleaseTree(out.label === 'fist');
+        triggerNebulaAction({ kind: 'enter_nebula', source: 'gesture' });
       }
       lastGestureHandCx = null;
       lastGestureHandCy = null;
@@ -933,7 +1017,7 @@ async function bootstrap(): Promise<void> {
 
     // 3. Inside 26,000-particle nebula mode:
     //    ✌️ two -> merry (MERRY), ✊ fist -> core (凝聚, default), 🖐 five -> tree (圣诞树),
-    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花), ⭕ circle -> wreath (花环).
+    //    🫰 heart -> heart (爱心), ☝️ point -> flake (雪花), ◯ circle -> wreath (花环).
     //    All 6 shapes stay 100% geometrically pristine (ZERO particle warping), rotate smoothly 360°,
     //    and zoom smoothly as hand moves closer (enlarge) or farther (shrink).
     if (state.phase === 'nebula_blooming' || state.phase === 'nebula_active') {
@@ -962,19 +1046,40 @@ async function bootstrap(): Promise<void> {
       if (out.label === 'fist') {
         if (lastNebulaShapeAttr !== 'core') syncNebulaShapeUi('core');
         stage.setNebulaGestureField({ shape: 'core', handActive: 0, curl: 0 });
-      } else if (out.label === 'two') {
-        if (lastNebulaShapeAttr !== 'merry') syncNebulaShapeUi('merry');
-        stage.setNebulaGestureField({ shape: 'merry', handActive: 0, curl: 0 });
       } else if (out.label === 'five') {
+        if (awaitingFiveToReleaseTree) {
+          setAwaitingFiveToReleaseTree(false);
+          gestureService.clearGuidedPrompt();
+          showGestureToast('圣诞树已绽放 ✨ · 试试比心、比耶或圆圈手势', 3200);
+        }
         if (lastNebulaShapeAttr !== 'tree') syncNebulaShapeUi('tree');
         stage.setNebulaGestureField({ shape: 'tree', handActive: 0, curl: 0 });
+      } else if (out.label === 'two') {
+        if (awaitingFiveToReleaseTree) {
+          setAwaitingFiveToReleaseTree(false);
+          gestureService.clearGuidedPrompt();
+        }
+        if (lastNebulaShapeAttr !== 'merry') syncNebulaShapeUi('merry');
+        stage.setNebulaGestureField({ shape: 'merry', handActive: 0, curl: 0 });
       } else if (out.label === 'heart') {
+        if (awaitingFiveToReleaseTree) {
+          setAwaitingFiveToReleaseTree(false);
+          gestureService.clearGuidedPrompt();
+        }
         if (lastNebulaShapeAttr !== 'heart') syncNebulaShapeUi('heart');
         stage.setNebulaGestureField({ shape: 'heart', handActive: 0, curl: 0 });
       } else if (out.label === 'point') {
+        if (awaitingFiveToReleaseTree) {
+          setAwaitingFiveToReleaseTree(false);
+          gestureService.clearGuidedPrompt();
+        }
         if (lastNebulaShapeAttr !== 'flake') syncNebulaShapeUi('flake');
         stage.setNebulaGestureField({ shape: 'flake', handActive: 0, curl: 0 });
       } else if (out.label === 'circle') {
+        if (awaitingFiveToReleaseTree) {
+          setAwaitingFiveToReleaseTree(false);
+          gestureService.clearGuidedPrompt();
+        }
         if (lastNebulaShapeAttr !== 'wreath') syncNebulaShapeUi('wreath');
         stage.setNebulaGestureField({ shape: 'wreath', handActive: 0, curl: 0 });
       }

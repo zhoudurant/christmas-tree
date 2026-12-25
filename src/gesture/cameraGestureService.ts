@@ -8,6 +8,7 @@ import {
 } from './gestureController';
 
 export type CameraGestureStatus = 'idle' | 'loading' | 'running' | 'error';
+export type CameraErrorKind = 'none' | 'denied' | 'not_found' | 'unsupported' | 'other';
 
 export interface CameraGestureCallbacks {
   readonly onStatusChange: (status: CameraGestureStatus, message: string) => void;
@@ -181,13 +182,15 @@ export class CameraGestureService {
   private readonly isMobilePlatform: boolean;
   private stream: MediaStream | null = null;
   private streamLifecycleAbort: AbortController | null = null;
+  private activeStartPromise: Promise<boolean> | null = null;
   private status: CameraGestureStatus = 'idle';
+  private lastErrorKind: CameraErrorKind = 'none';
   private rafId: number | null = null;
   private lastDetectMs = 0;
   private lastVideoTime = -1;
   private startToken = 0;
   private idlePromptText: string = GESTURE_LABELS_ZH.none;
-  private fistGatePrompt: string | null = null;
+  private guidedPrompt: { readonly target: HandGestureLabel; readonly text: string } | null = null;
 
   constructor(
     videoEl: HTMLVideoElement,
@@ -215,12 +218,16 @@ export class CameraGestureService {
     return this.landmarker !== null;
   }
 
+  public getLastErrorKind(): CameraErrorKind {
+    return this.lastErrorKind;
+  }
+
   public setIdlePrompt(text: string): void {
     const prev = this.idlePromptText;
     this.idlePromptText = text || GESTURE_LABELS_ZH.none;
     if (
       this.status === 'running' &&
-      !this.fistGatePrompt &&
+      !this.guidedPrompt &&
       (this.badgeEl.textContent === prev || this.badgeEl.textContent === GESTURE_LABELS_ZH.none)
     ) {
       this.badgeEl.textContent = this.idlePromptText;
@@ -228,13 +235,20 @@ export class CameraGestureService {
   }
 
   /**
-   * While waiting in lit_complete for the user's clenched fist to trigger condensation into nebula,
-   * keep the camera preview badge focused on guiding the fist gesture (unless a fist is detected).
+   * Guides the user toward a specific next gesture (e.g. fist to condense, five to release tree),
+   * keeping the camera badge focused on that prompt until the target gesture is recognized or cleared.
    */
-  public setFistGatePrompt(prompt: string | null): void {
-    this.fistGatePrompt = prompt;
+  public setGuidedPrompt(target: HandGestureLabel, text: string): void {
+    this.guidedPrompt = { target, text };
     if (this.status === 'running') {
-      this.badgeEl.textContent = prompt ?? this.idlePromptText;
+      this.badgeEl.textContent = text;
+    }
+  }
+
+  public clearGuidedPrompt(): void {
+    this.guidedPrompt = null;
+    if (this.status === 'running') {
+      this.badgeEl.textContent = this.idlePromptText;
     }
   }
 
@@ -348,21 +362,36 @@ export class CameraGestureService {
     await this.start();
   }
 
-  public async start(): Promise<boolean> {
-    if (this.status === 'running' || this.status === 'loading') return true;
+  public start(options: { readonly silent?: boolean } = {}): Promise<boolean> {
+    if (this.status === 'running') return Promise.resolve(true);
+    if (this.activeStartPromise) return this.activeStartPromise;
+
+    const pending = this.startInternal(Boolean(options.silent));
+    this.activeStartPromise = pending.finally(() => {
+      if (this.activeStartPromise === pending) {
+        this.activeStartPromise = null;
+      }
+    });
+    return this.activeStartPromise;
+  }
+
+  private async startInternal(silent: boolean): Promise<boolean> {
     const token = ++this.startToken;
+    this.lastErrorKind = 'none';
     this.controller.reset();
 
     if (!window.isSecureContext) {
-      this.setStatus('error', '摄像头手势需要在 HTTPS 或本机安全环境下启用');
+      this.lastErrorKind = 'unsupported';
+      this.setStatus('error', silent ? '' : '摄像头手势需要在 HTTPS 或本机安全环境下启用');
       return false;
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      this.setStatus('error', '当前浏览器不支持摄像头接口');
+      this.lastErrorKind = 'unsupported';
+      this.setStatus('error', silent ? '' : '当前浏览器不支持摄像头接口');
       return false;
     }
 
-    this.setStatus('loading', '正在请求摄像头权限…');
+    this.setStatus('loading', silent ? '' : '正在请求摄像头权限…');
 
     let stream: MediaStream;
     try {
@@ -379,11 +408,14 @@ export class CameraGestureService {
       if (token !== this.startToken) return false;
       const errName = err instanceof DOMException ? err.name : '';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-        this.setStatus('error', '摄像头权限已拒绝，可在浏览器地址栏重新开启');
+        this.lastErrorKind = 'denied';
+        this.setStatus('error', silent ? '' : '摄像头权限已拒绝，可点击「进入星云」直接体验');
       } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-        this.setStatus('error', '未检测到可用摄像头设备');
+        this.lastErrorKind = 'not_found';
+        this.setStatus('error', silent ? '' : '未检测到可用摄像头，可点击「进入星云」直接体验');
       } else {
-        this.setStatus('error', '摄像头启动失败，请检查设备占用后重试');
+        this.lastErrorKind = 'other';
+        this.setStatus('error', silent ? '' : '摄像头启动失败，可点击「进入星云」直接体验');
       }
       return false;
     }
@@ -420,7 +452,8 @@ export class CameraGestureService {
       if (token !== this.startToken) return false;
       this.stopStreamOnly();
       console.error('HandLandmarker initialization failed:', err);
-      this.setStatus('error', '手势模型加载失败，请稍后重试');
+      this.lastErrorKind = 'other';
+      this.setStatus('error', '手势模型加载失败，可点击「进入星云」直接体验');
       return false;
     }
 
@@ -432,7 +465,7 @@ export class CameraGestureService {
     this.lastDetectMs = 0;
     this.lastVideoTime = -1;
     this.setStatus('running', '');
-    this.badgeEl.textContent = this.fistGatePrompt ?? this.idlePromptText;
+    this.badgeEl.textContent = this.guidedPrompt?.text ?? this.idlePromptText;
     this.scheduleLoop();
     return true;
   }
@@ -554,13 +587,11 @@ export class CameraGestureService {
     const activeAccent =
       label === 'five'
         ? '#7ce6ff'
-        : label === 'fist'
+        : label === 'fist' || label === 'circle'
           ? '#ffcf72'
           : label === 'two' || label === 'heart'
             ? '#ff9ecb'
-            : label === 'circle'
-              ? '#ff6b8a'
-              : '#8ef5c4';
+            : '#8ef5c4';
 
     ctx.save();
     ctx.lineWidth = 1.8;
@@ -615,10 +646,10 @@ export class CameraGestureService {
               const out = this.controller.update(sample);
               const displayLabel = out.committed ? out.label : sample.label;
               this.drawLandmarks(firstHand, displayLabel);
-              this.badgeEl.textContent = this.fistGatePrompt
-                ? displayLabel === 'fist'
-                  ? GESTURE_LABELS_ZH.fist
-                  : this.fistGatePrompt
+              this.badgeEl.textContent = this.guidedPrompt
+                ? displayLabel === this.guidedPrompt.target
+                  ? GESTURE_LABELS_ZH[displayLabel]
+                  : this.guidedPrompt.text
                 : displayLabel === 'none'
                   ? this.idlePromptText
                   : GESTURE_LABELS_ZH[displayLabel];
@@ -626,10 +657,10 @@ export class CameraGestureService {
             } else {
               this.clearOverlay();
               const out = this.controller.lost(now);
-              this.badgeEl.textContent = this.fistGatePrompt
-                ? out.label === 'fist'
-                  ? GESTURE_LABELS_ZH.fist
-                  : this.fistGatePrompt
+              this.badgeEl.textContent = this.guidedPrompt
+                ? out.label === this.guidedPrompt.target
+                  ? GESTURE_LABELS_ZH[out.label]
+                  : this.guidedPrompt.text
                 : out.label === 'none'
                   ? this.idlePromptText
                   : GESTURE_LABELS_ZH[out.label];

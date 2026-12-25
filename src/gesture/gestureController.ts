@@ -431,7 +431,7 @@ export const GESTURE_LABELS_ZH: Readonly<Record<HandGestureLabel, string>> = {
   five: '🖐 圣诞树',
   heart: '🫰 爱心',
   point: '☝️ 雪花',
-  circle: '⭕ 花环',
+  circle: '◯ 花环',
 };
 
 /**
