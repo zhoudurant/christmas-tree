@@ -13,9 +13,9 @@
     />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.js" />
     <link rel="preload" as="fetch" crossorigin href="./basis/basis_transcoder.wasm" />
-    <script type="module" crossorigin src="./assets/index-ScN1zY1x.js"></script>
+    <script type="module" crossorigin src="./assets/index-C1HfPE1k.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-vendor-jHGfsWWU.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-B5ILh9MV.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-CodSeV54.css">
   </head>
   <body>
     <main
@@ -349,12 +349,12 @@
         </button>
       </header>
 
-      <!-- Luminous glassmorphic nebula entry prompt card (appears ~5s after full night illumination) -->
+      <!-- Luminous glassmorphic nebula entry prompt card (appears after >=10s lit night & gesture model ready) -->
       <div
         class="nebula-entry-slot"
         id="nebulaEntrySlot"
         role="dialog"
-        aria-label="进入星云开始宣誓"
+        aria-label="进入星云"
         aria-hidden="true"
       >
         <div class="nebula-prompt-card">
@@ -362,7 +362,7 @@
             id="nebulaEnterBtn"
             class="nebula-enter-btn"
             type="button"
-            aria-label="进入星云，开始宣誓，绽放 26,000 颗粒子圣诞树"
+            aria-label="进入星云，绽放 26,000 颗粒子圣诞树"
             aria-hidden="true"
             tabindex="-1"
             disabled
@@ -372,7 +372,6 @@
               <span>进入星云</span>
               <span class="nebula-enter-spark" aria-hidden="true">✦</span>
             </span>
-            <span class="nebula-enter-line-sub">开始宣誓</span>
           </button>
           <p class="nebula-camera-note">
             将请求摄像头权限用于本地手势互动<br />画面仅设备端识别不会上传
